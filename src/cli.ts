@@ -4,7 +4,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import QRCode from "qrcode";
+import { App } from "./app";
+import { loadConfig } from "./config";
+import { buildServer } from "./mcp/server";
 import { estimate } from "./steam/fees";
 import { VERSION } from "./version";
 
@@ -69,6 +73,7 @@ export interface ParsedCli {
   kind: "help" | "tools" | "call" | "local-fee" | "doctor" | "login-wait";
   url: string;
   explicitUrl: boolean;
+  local: boolean;
   token?: string;
   toolName?: string;
   args: Record<string, unknown>;
@@ -136,6 +141,7 @@ export function parseCliArgs(
 ): ParsedCli {
   let url = env.STEAM_CONNECTOR_URL ?? DEFAULT_URL;
   let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL);
+  let local = env.STEAM_CONNECTOR_LOCAL === "1";
   let token: string | undefined;
   let qrOut: string | undefined;
   let qrAscii = false;
@@ -147,7 +153,11 @@ export function parseCliArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help" || arg === "help") {
-      return { kind: "help", url, explicitUrl, args: {} };
+      return { kind: "help", url, explicitUrl, local, args: {} };
+    }
+    if (arg === "--local") {
+      local = true;
+      continue;
     }
     if (arg === "--table") {
       table = true;
@@ -198,24 +208,32 @@ export function parseCliArgs(
 
   const command = positionals[0];
   if (!command) {
-    return { kind: "help", url, explicitUrl, args: {} };
+    return { kind: "help", url, explicitUrl, local, args: {} };
   }
 
   const resolvedToken = resolveToken(token, env);
 
   if (command === "doctor") {
-    return { kind: "doctor", url, explicitUrl, token: resolvedToken, table, args: {} };
+    return { kind: "doctor", url, explicitUrl, local, token: resolvedToken, table, args: {} };
   }
 
   if (command === "login-wait") {
     const rawTimeout = typeof flags.timeout === "number" ? flags.timeout : Number(flags.timeout ?? 130);
     const timeoutSeconds =
       Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 300) : 130;
-    return { kind: "login-wait", url, explicitUrl, token: resolvedToken, timeoutSeconds, args: {} };
+    return {
+      kind: "login-wait",
+      url,
+      explicitUrl,
+      local,
+      token: resolvedToken,
+      timeoutSeconds,
+      args: {},
+    };
   }
 
   if (command === "tools") {
-    return { kind: "tools", url, explicitUrl, token: resolvedToken, table, args: {} };
+    return { kind: "tools", url, explicitUrl, local, token: resolvedToken, table, args: {} };
   }
 
   if (command === "call") {
@@ -233,6 +251,7 @@ export function parseCliArgs(
       kind: "call",
       url,
       explicitUrl,
+      local,
       token: resolvedToken,
       toolName,
       qrOut,
@@ -259,6 +278,7 @@ export function parseCliArgs(
       kind: "local-fee",
       url,
       explicitUrl,
+      local,
       token: resolvedToken,
       toolName,
       table,
@@ -270,6 +290,7 @@ export function parseCliArgs(
     kind: "call",
     url,
     explicitUrl,
+    local,
     token: resolvedToken,
     toolName,
     qrOut,
@@ -553,6 +574,7 @@ Usage:
 
 Global options:
   --url <url>      Server MCP endpoint (default: ${DEFAULT_URL}, env: STEAM_CONNECTOR_URL)
+  --local          Run in-process via InMemoryTransport (no port, no background server; env: STEAM_CONNECTOR_LOCAL=1)
   --token <token>  Bearer token (env: STEAM_CONNECTOR_TOKEN, or ~/.config/steam-market-connector/token)
   --json <object>  Pass raw JSON arguments merged with flags
   --table          Print compact table output (inventory, listings, trades, pending, plan, doctor)
@@ -658,12 +680,28 @@ export async function runCli(
   }
 
   const client = new Client({ name: "steam-market-connector-cli", version: VERSION });
-  const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
-    requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
-  });
+  let localApp: App | undefined;
+  let localServer: ReturnType<typeof buildServer> | undefined;
 
   try {
-    await client.connect(transport);
+    if (parsed.local) {
+      const config = loadConfig(io.env);
+      localApp = new App(config);
+      const auth = localApp.users.authenticate(parsed.token);
+      if (!auth) {
+        err("Invalid or revoked Bearer token.");
+        return 1;
+      }
+      await localApp.sessions.restorePersisted();
+      localServer = buildServer(localApp, auth);
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([localServer.connect(serverTransport), client.connect(clientTransport)]);
+    } else {
+      const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
+        requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
+      });
+      await client.connect(transport);
+    }
     if (parsed.kind === "login-wait") {
       const deadline = Date.now() + (parsed.timeoutSeconds ?? 130) * 1000;
       let lastQrUrl: string | undefined;
@@ -766,6 +804,8 @@ export async function runCli(
     return 1;
   } finally {
     await client.close().catch(() => {});
+    await localServer?.close().catch(() => {});
+    localApp?.db.close();
   }
 }
 

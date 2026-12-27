@@ -170,6 +170,50 @@ test("doctor reports healthy checks against a live test server", async () => {
   }
 });
 
+test("CLI --local runs in-process without HTTP server using shared auth and scopes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steam-cli-local-"));
+  const dbPath = join(dir, "test.sqlite");
+  try {
+    const app = new App({
+      name: "steam-market-connector",
+      version: "0.1.8",
+      host: "127.0.0.1",
+      port: 0,
+      dbPath,
+    });
+    const reader = app.users.createUser({ name: "reader" });
+    const readerToken = app.users.createToken(reader.id, { scopes: "read" }).token;
+    app.db.close();
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCli(["--local", "--token", readerToken, "status"], {
+      env: { STEAM_MCP_DB: dbPath },
+      stdout: (s) => out.push(s),
+      stderr: (s) => err.push(s),
+    });
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    expect(JSON.parse(out.join("\n")).user.name).toBe("reader");
+
+    // Scope enforcement still applies in zero-server --local mode.
+    out.length = 0;
+    err.length = 0;
+    const denied = await runCli(
+      ["--local", "--token", readerToken, "prepare-listing", "--asset-id", "1", "--buyer-pays-cents", "555"],
+      {
+        env: { STEAM_MCP_DB: dbPath },
+        stdout: (s) => out.push(s),
+        stderr: (s) => err.push(s),
+      },
+    );
+    expect(denied).toBe(1);
+    expect(err.join("\n")).toContain("trade scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI runs against the live shared MCP HTTP server", async () => {
   const config: Config = {
     name: "steam-market-connector-test",
