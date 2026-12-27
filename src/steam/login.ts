@@ -25,3 +25,23 @@ export function communityIdentity(steamId: string, cookies: string[]): Identity 
     cookie: "steamLoginSecure=" + login + "; sessionid=" + sid,
   };
 }
+
+/** Extract the optional store.steampowered.com cookie pair for account/history reads. */
+export function storeIdentity(steamId: string, cookies: string[]): string | undefined {
+  const values = new Map<string, string>();
+  for (const raw of cookies) {
+    if (!/;\s*Domain=\.?store\.steampowered\.com\s*(?:;|$)/i.test(raw)) continue;
+    const [, key, value] = /^(steamLoginSecure|sessionid)=([^;\s]+)/.exec(raw) ?? [];
+    if (key && value) values.set(key, value);
+  }
+  const login = values.get("steamLoginSecure");
+  const sid = values.get("sessionid");
+  if (!login || !sid) return undefined;
+  if (
+    !login.startsWith(id(steamId, "SteamID") + "%7C%7C") &&
+    !login.startsWith(steamId + "||")
+  ) {
+    return undefined;
+  }
+  return `steamLoginSecure=${login}; sessionid=${sid}`;
+}

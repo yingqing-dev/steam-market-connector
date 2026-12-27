@@ -435,7 +435,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      const cookie = app.sessions.internalCookie(userId);
+      const cookie = app.sessions.internalStoreCookie(userId);
       const limit = a.limit == null ? 25 : integer(a.limit, "limit", 100);
       const res = await app.cache.getOrFetch(
         `account_history:${userId}:${limit}`,

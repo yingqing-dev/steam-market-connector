@@ -4,6 +4,7 @@ import {
   parseCommunitySession,
   sessionIdFromCookie,
 } from "../src/steam/cookie";
+import { storeIdentity } from "../src/steam/login";
 
 const id = "76561199123456789";
 const login = id + "%7C%7Cfixture-secret";
@@ -58,4 +59,15 @@ test("Steam not issuing sessionid is an error", async () => {
   await expect(
     completeSessionId({ steamId: id, cookie: "steamLoginSecure=" + login }, http),
   ).rejects.toThrow("community session");
+});
+
+test("storeIdentity extracts only matching store.steampowered.com cookies", () => {
+  const cookies = [
+    `steamLoginSecure=${id}%7C%7Ccomm; Domain=.steamcommunity.com; Path=/`,
+    `sessionid=comm-sid; Domain=.steamcommunity.com; Path=/`,
+    `steamLoginSecure=${id}%7C%7Cstore; Domain=.store.steampowered.com; Path=/`,
+    `sessionid=store-sid; Domain=.store.steampowered.com; Path=/`,
+  ];
+  expect(storeIdentity(id, cookies)).toBe(`steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid`);
+  expect(storeIdentity("76561199000000000", cookies)).toBeUndefined();
 });

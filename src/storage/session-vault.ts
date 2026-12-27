@@ -5,6 +5,7 @@ export interface PersistedSession {
   userId: string;
   steamId: string;
   cookie: string;
+  storeCookie?: string;
   mode: "bun-qr" | "bun-session";
   updatedAt: string;
 }
@@ -15,7 +16,7 @@ function deriveKey(secret: string): Buffer {
 
 export function encryptSessionPayload(
   secret: string,
-  payload: { steamId: string; cookie: string },
+  payload: { steamId: string; cookie: string; storeCookie?: string },
 ): { ciphertext: string; iv: string; authTag: string } {
   const key = deriveKey(secret);
   const iv = randomBytes(12);
@@ -32,7 +33,7 @@ export function encryptSessionPayload(
 export function decryptSessionPayload(
   secret: string,
   row: { ciphertext: string; iv: string; authTag: string },
-): { steamId: string; cookie: string } {
+): { steamId: string; cookie: string; storeCookie?: string } {
   const key = deriveKey(secret);
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.iv, "base64"));
   decipher.setAuthTag(Buffer.from(row.authTag, "base64"));
@@ -40,11 +41,19 @@ export function decryptSessionPayload(
     decipher.update(Buffer.from(row.ciphertext, "base64")),
     decipher.final(),
   ]).toString("utf8");
-  const parsed = JSON.parse(plain) as { steamId?: unknown; cookie?: unknown };
+  const parsed = JSON.parse(plain) as {
+    steamId?: unknown;
+    cookie?: unknown;
+    storeCookie?: unknown;
+  };
   if (typeof parsed.steamId !== "string" || typeof parsed.cookie !== "string") {
     throw new Error("Invalid decrypted session payload");
   }
-  return { steamId: parsed.steamId, cookie: parsed.cookie };
+  return {
+    steamId: parsed.steamId,
+    cookie: parsed.cookie,
+    storeCookie: typeof parsed.storeCookie === "string" ? parsed.storeCookie : undefined,
+  };
 }
 
 export class SessionVault {
@@ -57,9 +66,19 @@ export class SessionVault {
     return Boolean(this.secret);
   }
 
-  save(userId: string, steamId: string, cookie: string, mode: "bun-qr" | "bun-session"): void {
+  save(
+    userId: string,
+    steamId: string,
+    cookie: string,
+    mode: "bun-qr" | "bun-session",
+    storeCookie?: string,
+  ): void {
     if (!this.secret) return;
-    const { ciphertext, iv, authTag } = encryptSessionPayload(this.secret, { steamId, cookie });
+    const { ciphertext, iv, authTag } = encryptSessionPayload(this.secret, {
+      steamId,
+      cookie,
+      storeCookie,
+    });
     const now = new Date().toISOString();
     this.db
       .query(
@@ -106,6 +125,7 @@ export class SessionVault {
           userId: row.user_id,
           steamId: payload.steamId,
           cookie: payload.cookie,
+          storeCookie: payload.storeCookie,
           mode: row.mode,
           updatedAt: row.updated_at,
         });

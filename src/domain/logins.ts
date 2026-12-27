@@ -1,6 +1,6 @@
 import { EAuthTokenPlatformType, LoginSession } from "steam-session";
 import QRCode from "qrcode";
-import { communityIdentity } from "../steam/login";
+import { communityIdentity, storeIdentity } from "../steam/login";
 import type { SessionManager } from "./sessions";
 
 export type LoginStatus =
@@ -86,7 +86,8 @@ export class LoginManager {
         const cookies = await session.getWebCookies();
         if (!current()) return;
         const identity = communityIdentity(session.steamID.getSteamID64(), cookies);
-        await this.sessions.attach(userId, identity, "bun-qr");
+        const storeCookie = storeIdentity(session.steamID.getSteamID64(), cookies);
+        await this.sessions.attach(userId, identity, "bun-qr", { storeCookie });
         if (current())
           this.states.set(userId, {
             ...(this.states.get(userId) ?? { status: "pending" as const }),

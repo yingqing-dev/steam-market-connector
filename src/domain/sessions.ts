@@ -17,6 +17,7 @@ export type SteamSession = {
 export class SessionManager {
   private sessions = new Map<string, SteamSession>();
   private cookies = new Map<string, string>();
+  private storeCookies = new Map<string, string>();
   readonly vault: SessionVault;
 
   constructor(
@@ -46,7 +47,7 @@ export class SessionManager {
     userId: string,
     identity: Identity,
     mode: "bun-qr" | "bun-session",
-    options: { preservePending?: boolean } = {},
+    options: { preservePending?: boolean; storeCookie?: string } = {},
   ): Promise<SteamSession> {
     const user = this.users.getUser(userId);
     if (!user) throw new Error("Unknown user");
@@ -75,7 +76,9 @@ export class SessionManager {
     };
     this.sessions.set(userId, session);
     this.cookies.set(userId, identity.cookie);
-    this.vault.save(userId, identity.steamId, identity.cookie, mode);
+    if (options.storeCookie) this.storeCookies.set(userId, options.storeCookie);
+    else this.storeCookies.delete(userId);
+    this.vault.save(userId, identity.steamId, identity.cookie, mode, options.storeCookie);
     if (!options.preservePending) {
       // Old unexecuted intent from before a new login should not run.
       new PlanStore(this.db, userId).invalidatePending();
@@ -95,7 +98,7 @@ export class SessionManager {
           entry.userId,
           { steamId: entry.steamId, cookie: entry.cookie },
           entry.mode,
-          options,
+          { ...options, storeCookie: entry.storeCookie },
         );
         restored++;
       } catch {
@@ -114,11 +117,24 @@ export class SessionManager {
     return cookie;
   }
 
+  /** Internal-only store.steampowered.com cookie accessor for account/history reads. */
+  internalStoreCookie(userId: string): string {
+    this.require(userId);
+    const cookie = this.storeCookies.get(userId);
+    if (!cookie) {
+      throw new Error(
+        "No store.steampowered.com session stored yet. Sign in again with QR login (steam-market login-start --wait) to capture it.",
+      );
+    }
+    return cookie;
+  }
+
   logout(userId: string): void {
     const session = this.sessions.get(userId);
     if (session) session.market.logout();
     this.sessions.delete(userId);
     this.cookies.delete(userId);
+    this.storeCookies.delete(userId);
     this.vault.remove(userId);
     new PlanStore(this.db, userId).invalidatePending();
   }
