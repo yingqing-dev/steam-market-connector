@@ -1,0 +1,55 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+export function openDatabase(path: string) {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { create: true });
+  db.run("PRAGMA busy_timeout=3000");
+  db.run("PRAGMA journal_mode=WAL");
+  db.run("PRAGMA foreign_keys=ON");
+  initSchema(db);
+  return db;
+}
+
+export function initSchema(db: Database) {
+  const legacy = db.query("PRAGMA table_info(trade_plans)").all() as { name: string }[];
+  if (
+    legacy.length &&
+    !legacy.some((c) => c.name === "user_id")
+  )
+    throw new Error(
+      "Legacy database detected. Run `bun run migrate -- --from old.sqlite --to new.sqlite --user-id <id>` first.",
+    );
+  db.run(`
+    CREATE TABLE IF NOT EXISTS users(
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      steam_id TEXT UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS tokens(
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      scopes TEXT NOT NULL,
+      label TEXT,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
+    )`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS trade_plans(
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+  db.run("CREATE INDEX IF NOT EXISTS idx_trade_plans_user ON trade_plans(user_id, status)");
+  db.run("CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id)");
+}

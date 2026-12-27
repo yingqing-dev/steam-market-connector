@@ -1,0 +1,37 @@
+import type { Config } from "./config";
+import { UserStore } from "./auth/users";
+import { openDatabase } from "./storage/database";
+import { Trades } from "./domain/trades";
+import { PlanStore, invalidatePendingAll, recoverInterruptedAll } from "./domain/plans";
+import { SessionManager } from "./domain/sessions";
+import { LoginManager } from "./domain/logins";
+
+export class App {
+  readonly db;
+  readonly users: UserStore;
+  readonly sessions: SessionManager;
+  readonly logins: LoginManager;
+
+  constructor(readonly config: Config) {
+    this.db = openDatabase(config.dbPath);
+    this.users = new UserStore(this.db);
+    this.sessions = new SessionManager(this.users, this.db);
+    this.logins = new LoginManager(this.sessions);
+    // Never replay an interrupted write; old pending intent needs a fresh session.
+    recoverInterruptedAll(this.db);
+    invalidatePendingAll(this.db);
+  }
+
+  planStore(userId: string) {
+    return new PlanStore(this.db, userId);
+  }
+
+  trades(userId: string) {
+    const session = this.sessions.require(userId);
+    return new Trades(
+      session.client,
+      this.planStore(userId),
+      session.market,
+    );
+  }
+}
