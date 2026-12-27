@@ -292,7 +292,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     {
       title: "Steam price history",
       description:
-        "Read Steam's median sale price series and volume for a market item (cached 15m in SQLite unless fresh=true).",
+        "Read Steam's median sale price series and volume for a market item (cached 30m in SQLite unless fresh=true).",
       inputSchema: { ...filter, fresh: z.boolean().optional() },
       annotations: readAnnotations,
     },
@@ -303,7 +303,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       const aid = appId(a);
       const res = await app.cache.getOrFetch(
         `price_history:${aid}:${name}`,
-        15 * 60_000,
+        30 * 60_000,
         () => session.client.priceHistory(aid, name),
         { fresh: a.fresh === true },
       );
