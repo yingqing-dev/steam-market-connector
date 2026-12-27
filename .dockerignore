@@ -1,0 +1,15 @@
+node_modules
+.git
+.github
+.agents
+data
+dist
+tests
+docs
+skills
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+!.env.example
+.DS_Store

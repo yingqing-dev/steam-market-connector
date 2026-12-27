@@ -1,35 +1,10 @@
-# AGENTS.md — steam-market-connector
+# 项目协作规范
 
-Repository-level guidelines for AI coding agents working on `steam-market-connector`.
+本仓库是 `steam-market-connector`（Steam 社区市场 AI 连接器）：以**唯一核心引擎**同时暴露 **MCP**（Streamable HTTP / stdio）与 **薄 CLI**（`src/cli.ts`），底层使用 Bun 自带 SQLite。
 
-## Architecture invariants
-
-- **One authoritative core, three thin entries**: `src/` exposes MCP HTTP, MCP stdio, and the thin `src/cli.ts` client. Do not duplicate auth, fee checks, session state, or trade execution logic in the CLI.
-- **No surprise daemons**: CLI commands (`fee`, `doctor`) run offline; server-backed CLI commands report a clear error when the server is unreachable instead of spawning background processes.
-- **Session privacy**: Steam cookies stay strictly in memory by default. Encrypted SQLite persistence (`encrypted_sessions` table, AES-256-GCM) is strictly opt-in via `STEAM_CONNECTOR_SESSION_KEY`, and `logout` always deletes any persisted row.
-- **Trade safety**: Keep two-phase plans (`prepare` -> `execute` -> `reconcile`). Never auto-retry writes. Never conflate `verified` (present in active listings) with completed sales (`steam_trade_history`).
-
-## Directory conventions
-
-- `src/` — application source only; **no `*.test.ts` files inside `src/`**.
-- `tests/` — all unit, integration, and consistency tests (including `tests/consistency.test.ts`).
-- `skills/steam-market-connector/` — canonical Agent Skill bundled with the repo (`bun run link` symlinks it into `~/.agents/skills/`).
-- `scripts/install-local.ts` — invoked via `bun run link` (does not override built-in `bun link`); runs `bun link` + symlinks the bundled Skill into `~/.agents/skills/`. **Always use `bun run link`, not bare `bun link`**, so the global CLI and Skill stay linked together.
-- `scripts/admin.ts` — operator CLI for users, tokens, and Steam ID links only.
-
-## Versioning & consistency
-
-- Single source of truth for version: `package.json` (imported via `src/version.ts`). Never hardcode version numbers in `src/config.ts` or `src/cli.ts`.
-- Keep `README.md` version string (`当前版本：**x.y.z**`) in sync with `package.json`; `tests/consistency.test.ts` enforces this as well as 1:1 parity between registered MCP tools and CLI `COMMAND_TO_TOOL`.
-- During early `0.1.x` development, bump patch versions (`0.1.1`, `0.1.2`, ...) unless explicitly instructed otherwise.
-
-## Verification
-
-Before committing any change:
-
-```sh
-bun run check
-bun test
-```
-
-Never commit `data/`, `*.sqlite*`, `.env`, tokens, cookies, or real account/listing records.
+- 遵循用户级通用规则；保持最小改动，保留已有有效注释与文档。重大改动先只读调查、对齐方案后再实施；破坏性操作先确认。
+- 修改前按需查阅：[架构速查](.agents/architecture.md)、[开发与验证](.agents/rules/development.md)、[安全与会话](.agents/rules/security.md)、[发布与部署](.agents/rules/release.md)。
+- 本地挂载全局 CLI 与 Skill **必须用 `bun run link`，不要用裸 `bun link`**（不会覆盖 Bun 原生 `bun link`；裸 `bun link` 不会软链 Skill）。
+- macOS 不运行本地 Docker；如需构建或验证容器镜像，在 Windows WSL2 宿主机（`ssh wsl-dev`）或 Dokploy 上执行。
+- 严禁提交 `data/`、`*.sqlite*`、`.env`、Token、Cookie 或真实账号/挂单记录。
+- 提交前执行 `bun run check` 与 `bun test`，如实报告验证结果与未覆盖范围。

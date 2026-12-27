@@ -1,0 +1,30 @@
+services:
+  steam-market-connector:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STEAM_MCP_PORT:-8787}:8787"
+    volumes:
+      - app-data:/app/data
+    environment:
+      STEAM_MCP_HOST: 0.0.0.0
+      STEAM_MCP_PORT: 8787
+      STEAM_MCP_DB: /app/data/steam-market.sqlite
+      # 可选：启用 SQLite AES-256-GCM 加密会话持久化（重启自动恢复）
+      STEAM_CONNECTOR_SESSION_KEY: ${STEAM_CONNECTOR_SESSION_KEY:-}
+      # 可选：访问 steamcommunity.com 需要代理时配置
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  app-data:

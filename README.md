@@ -1,6 +1,6 @@
 # Steam Market Connector
 
-当前版本：**0.1.2** · 开源协议：[MIT](LICENSE)
+当前版本：**0.1.3** · 开源协议：[MIT](LICENSE)
 
 基于 Bun 的多用户 **Steam 社区市场 AI 连接器**。通过**唯一核心引擎**同时暴露 **MCP** 与 **CLI** 两种入口，内置分级 Bearer Token 鉴权、会话隔离（默认纯内存，可选加密持久化）以及两段式可审计交易计划。
 
@@ -142,6 +142,14 @@ bun run admin -- token revoke <token-id>
 - Token 在 SQLite 中仅保存 SHA-256 哈希；只给需要下单的调用方授予 `trade` scope。
 - Steam 会话 Cookie **默认仅驻留内存**，绝不写入日志或报错。如需重启自动恢复会话，可显式设置环境变量 `STEAM_CONNECTOR_SESSION_KEY` 启用现有 SQLite 中的 AES-256-GCM 加密持久化表 `encrypted_sessions`；退出登录时立即删除密文。
 - Steam 自身的手机令牌确认仍是最终的人类确认边界。
+
+## 容器 / Dokploy 部署（Server 模式）
+
+仓库内置 `Dockerfile`（基于 `oven/bun:1.5.0`，非 root `USER bun`，端口 `8787`，数据卷 `/app/data`）与 `docker-compose.yml`：
+
+- 在 **Dokploy** 中直接选用本仓库的 Dockerfile 或 Compose 部署，持久化挂载 `/app/data`。
+- 如需重启/重建后自动恢复会话，在环境变量中配置 `STEAM_CONNECTOR_SESSION_KEY`。
+- 如部署节点需要代理访问 `steamcommunity.com`，按需配置 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`。
 
 ## 开发与验证
 
