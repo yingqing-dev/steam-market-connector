@@ -1,6 +1,6 @@
 # Steam Market Connector
 
-当前版本：**0.1.11** · 开源协议：[MIT](LICENSE)
+当前版本：**0.1.12** · 开源协议：[MIT](LICENSE)
 
 基于 Bun 的多用户 **Steam 社区市场 AI 连接器**。通过**唯一核心引擎**同时暴露 **MCP** 与 **CLI** 两种入口，内置分级 Bearer Token 鉴权、会话隔离（默认纯内存，可选加密持久化）以及两段式可审计交易计划。
 
@@ -109,6 +109,8 @@ STEAM_MCP_TOKEN="$(cat "$HOME/.config/steam-market-connector/token")" bun run st
 | `steam_price_history` | `history` | 已认证 | 历史成交中位价与成交量 |
 | `steam_trade_history` | `trades` | 已认证 | 市场成交历史（支持分页与过滤） |
 | `steam_my_listings` | `listings` | 已认证 | 当前在售挂单 |
+| `steam_wallet_balance` | `balance` | 已认证 | 查询 Steam 钱包现金余额（SQLite 缓存 60s，`--fresh` 强刷） |
+| `steam_trade_offers` | `trade-offers` | 已认证 | 查询玩家间交易报价历史/来源渠道（SQLite 缓存 5m） |
 | `steam_fee_calculate` | `fee` | CLI 离线免权 / MCP 已认证 | 本地手续费估算 |
 | `steam_sell_plan` | `sell-plan` | 已认证 | 汇总可交易库存与当前价格（只读） |
 | `steam_prepare_listing` | `prepare-listing` | `trade` | 按实时费率生成上架计划（5 分钟有效） |

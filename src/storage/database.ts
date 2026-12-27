@@ -54,6 +54,14 @@ export function initSchema(db: Database) {
       mode TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS market_cache(
+      key TEXT PRIMARY KEY,
+      payload TEXT NOT NULL,
+      cached_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`);
+  db.run("CREATE INDEX IF NOT EXISTS idx_market_cache_expires ON market_cache(expires_at)");
   db.run("CREATE INDEX IF NOT EXISTS idx_trade_plans_user ON trade_plans(user_id, status)");
   db.run("CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id)");
 }

@@ -16,6 +16,7 @@ export type SteamSession = {
 
 export class SessionManager {
   private sessions = new Map<string, SteamSession>();
+  private cookies = new Map<string, string>();
   readonly vault: SessionVault;
 
   constructor(
@@ -72,6 +73,7 @@ export class SessionManager {
       attachedAt: new Date().toISOString(),
     };
     this.sessions.set(userId, session);
+    this.cookies.set(userId, identity.cookie);
     this.vault.save(userId, identity.steamId, identity.cookie, mode);
     // Old unexecuted intent from before this session should not run.
     new PlanStore(this.db, userId).invalidatePending();
@@ -94,10 +96,19 @@ export class SessionManager {
     return { restored, dropped };
   }
 
+  /** Internal-only cookie accessor for authenticated read helpers (never log or return). */
+  internalCookie(userId: string): string {
+    this.require(userId);
+    const cookie = this.cookies.get(userId);
+    if (!cookie) throw new Error("Missing Steam community cookie for this session");
+    return cookie;
+  }
+
   logout(userId: string): void {
     const session = this.sessions.get(userId);
     if (session) session.market.logout();
     this.sessions.delete(userId);
+    this.cookies.delete(userId);
     this.vault.remove(userId);
     new PlanStore(this.db, userId).invalidatePending();
   }

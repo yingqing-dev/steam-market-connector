@@ -50,6 +50,8 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
   "trade-history": "steam_trade_history",
   listings: "steam_my_listings",
   "my-listings": "steam_my_listings",
+  balance: "steam_wallet_balance",
+  "trade-offers": "steam_trade_offers",
   fee: "steam_fee_calculate",
   "sell-plan": "steam_sell_plan",
   "prepare-listing": "steam_prepare_listing",
@@ -474,6 +476,17 @@ export function formatTable(toolName: string, data: unknown): string {
     return renderGrid(["EVENT", "DATE", "ITEM", "NET"], rows);
   }
 
+  if (toolName === "steam_trade_offers") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no trade offer rows)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      const dir = r.received && r.sent ? "+/-" : r.received ? "+" : r.sent ? "-" : "?";
+      return [str(r.date), str(r.time), dir, str(r.partner ?? r.description)];
+    });
+    return renderGrid(["DATE", "TIME", "DIR", "PARTNER"], rows);
+  }
+
   if (toolName === "steam_pending_plans" || toolName === "steam_plan_status") {
     const list = Array.isArray(data) ? data : obj?.id ? [obj] : [];
     if (list.length === 0) return "(no plans)";
@@ -670,6 +683,8 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   history [name]   Price history series
   trades           Market trade history (--page, --event, --market-key)
   listings         Current active listings (--page)
+  balance          Steam wallet cash balance (cached 60s; pass --fresh to bypass)
+  trade-offers     Peer-to-peer trade offer history (--search, --fresh, --table)
   sell-plan        Group marketable inventory with current prices (--limit, --currency)
   prepare-listing  Prepare sell plan (--market-hash-name, --quantity, --asset-id, --asset-ids, --buyer-pays-cents)
   prepare-update   Prepare price change (--listing-id, --buyer-pays-cents)

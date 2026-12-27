@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { App } from "../app";
 import type { Auth } from "../auth/users";
+import { fetchTradeOffers, fetchWalletBalance } from "../steam/account";
 import { completeSessionId, parseCommunitySession } from "../steam/cookie";
 import { estimate } from "../steam/fees";
 import { filterItems, id, integer, label } from "../steam/validation";
@@ -220,14 +221,27 @@ export function buildServer(app: App, auth: Auth): McpServer {
     {
       title: "Steam item price",
       description:
-        "Read the public price overview and the direct order book. Supply an exact marketHashName or assetId.",
-      inputSchema: { ...filter, currency: z.number().int().min(1).optional() },
+        "Read the public price overview and the direct order book (cached 60s in SQLite unless fresh=true). Supply an exact marketHashName or assetId.",
+      inputSchema: {
+        ...filter,
+        currency: z.number().int().min(1).optional(),
+        fresh: z.boolean().optional(),
+      },
       annotations: readAnnotations,
     },
     async (raw) => {
       const a = raw as Args;
       const session = requireSession();
-      return text(await session.client.overview(appId(a), await resolveMarketName(a), currency(a)));
+      const name = await resolveMarketName(a);
+      const cur = currency(a);
+      const aid = appId(a);
+      const res = await app.cache.getOrFetch(
+        `item_price:${aid}:${cur}:${name}`,
+        60_000,
+        () => session.client.overview(aid, name, cur),
+        { fresh: a.fresh === true },
+      );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
     },
   );
 
@@ -236,23 +250,40 @@ export function buildServer(app: App, auth: Auth): McpServer {
     {
       title: "Steam order book",
       description:
-        "Read bid/ask levels by exact market name or asset id, or by numeric Steam itemNameId.",
-      inputSchema: { ...filter, itemNameId: decimal.optional(), currency: z.number().int().min(1).optional() },
+        "Read bid/ask levels by exact market name or asset id, or by numeric Steam itemNameId (cached 60s in SQLite unless fresh=true).",
+      inputSchema: {
+        ...filter,
+        itemNameId: decimal.optional(),
+        currency: z.number().int().min(1).optional(),
+        fresh: z.boolean().optional(),
+      },
       annotations: readAnnotations,
     },
     async (raw) => {
       const a = raw as Args;
       const session = requireSession();
-      if (a.itemNameId !== undefined)
-        return text(await session.client.getOrderBook(id(a.itemNameId, "itemNameId"), currency(a)));
+      if (a.itemNameId !== undefined) {
+        const nid = id(a.itemNameId, "itemNameId");
+        const cur = currency(a);
+        const res = await app.cache.getOrFetch(
+          `order_book_id:${nid}:${cur}`,
+          60_000,
+          () => session.client.getOrderBook(nid, cur),
+          { fresh: a.fresh === true },
+        );
+        return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+      }
       if (currency(a) !== 23)
         throw new Error("Direct order book reports the Steam session currency");
-      return text(
-        await session.market.call("book", {
-          appId: appId(a),
-          marketHashName: await resolveMarketName(a),
-        }),
+      const name = await resolveMarketName(a);
+      const aid = appId(a);
+      const res = await app.cache.getOrFetch(
+        `order_book:${aid}:${name}`,
+        60_000,
+        () => session.market.call("book", { appId: aid, marketHashName: name }),
+        { fresh: a.fresh === true },
       );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
     },
   );
 
@@ -260,14 +291,76 @@ export function buildServer(app: App, auth: Auth): McpServer {
     "steam_price_history",
     {
       title: "Steam price history",
-      description: "Read Steam's median sale price series and volume for a market item.",
-      inputSchema: filter,
+      description:
+        "Read Steam's median sale price series and volume for a market item (cached 15m in SQLite unless fresh=true).",
+      inputSchema: { ...filter, fresh: z.boolean().optional() },
       annotations: readAnnotations,
     },
     async (raw) => {
       const a = raw as Args;
       const session = requireSession();
-      return text(await session.client.priceHistory(appId(a), await resolveMarketName(a)));
+      const name = await resolveMarketName(a);
+      const aid = appId(a);
+      const res = await app.cache.getOrFetch(
+        `price_history:${aid}:${name}`,
+        15 * 60_000,
+        () => session.client.priceHistory(aid, name),
+        { fresh: a.fresh === true },
+      );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_wallet_balance",
+    {
+      title: "Steam wallet balance",
+      description:
+        "Read the signed-in account's Steam wallet balance (cached 60s in SQLite unless fresh=true). Parses Steam's authenticated market page.",
+      inputSchema: { fresh: z.boolean().optional() },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const cookie = app.sessions.internalCookie(userId);
+      const res = await app.cache.getOrFetch(
+        `wallet_balance:${userId}`,
+        60_000,
+        () => fetchWalletBalance(cookie),
+        { fresh: a.fresh === true },
+      );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_trade_offers",
+    {
+      title: "Steam trade offer history",
+      description:
+        "Read the signed-in account's peer-to-peer trade offer history (distinct from market buy/sell history), cached 5m in SQLite unless fresh=true.",
+      inputSchema: {
+        search: z.string().min(1).max(200).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const cookie = app.sessions.internalCookie(userId);
+      const search = a.search == null ? undefined : label(a.search, "search");
+      const res = await app.cache.getOrFetch(
+        `trade_offers:${userId}:${search ?? ""}`,
+        5 * 60_000,
+        () => fetchTradeOffers(cookie, { search }),
+        { fresh: a.fresh === true },
+      );
+      return text({
+        rows: res.value,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+        source: "tradehistory_page",
+      });
     },
   );
 
