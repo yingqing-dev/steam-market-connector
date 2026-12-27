@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 import type { App } from "../app";
 import type { Auth } from "../auth/users";
 import { fetchTradeOffers, fetchWalletBalance } from "../steam/account";
+import { fetchAccountHistory, searchStoreGames } from "../steam/store";
 import { completeSessionId, parseCommunitySession } from "../steam/cookie";
 import { estimate } from "../steam/fees";
 import { filterItems, id, integer, label } from "../steam/validation";
@@ -308,6 +309,66 @@ export function buildServer(app: App, auth: Auth): McpServer {
         { fresh: a.fresh === true },
       );
       return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_game_price",
+    {
+      title: "Search Steam game prices",
+      description:
+        "Search Steam Store game prices via the official public JSON API (no Steam login required), cached 10m in SQLite unless fresh=true.",
+      inputSchema: {
+        search: z.string().min(1).max(200),
+        cc: z.string().min(2).max(4).optional(),
+        limit: z.number().int().min(1).max(25).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const search = label(a.search, "search");
+      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const limit = a.limit == null ? 10 : integer(a.limit, "limit", 25);
+      const res = await app.cache.getOrFetch(
+        `game_price:${cc}:${limit}:${search.toLowerCase()}`,
+        10 * 60_000,
+        () => searchStoreGames(search, { cc, limit }),
+        { fresh: a.fresh === true },
+      );
+      return text({ rows: res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_account_history",
+    {
+      title: "Steam wallet purchase history",
+      description:
+        "Read the signed-in account's Steam wallet purchase ledger (market proceeds + game purchases), cached 5m in SQLite unless fresh=true.",
+      inputSchema: {
+        limit: z.number().int().min(1).max(100).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const cookie = app.sessions.internalCookie(userId);
+      const limit = a.limit == null ? 25 : integer(a.limit, "limit", 100);
+      const res = await app.cache.getOrFetch(
+        `account_history:${userId}:${limit}`,
+        5 * 60_000,
+        () => fetchAccountHistory(cookie, { limit }),
+        { fresh: a.fresh === true },
+      );
+      return text({
+        rows: res.value,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+        source: "account_history_page",
+      });
     },
   );
 

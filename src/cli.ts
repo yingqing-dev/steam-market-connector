@@ -9,7 +9,8 @@ import QRCode from "qrcode";
 import { App } from "./app";
 import { loadConfig } from "./config";
 import { buildServer } from "./mcp/server";
-import { estimate } from "./steam/fees";
+import { estimate, suggestValidPrices } from "./steam/fees";
+import { searchStoreGames } from "./steam/store";
 import {
   configDir,
   configFilePath,
@@ -52,6 +53,8 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
   "my-listings": "steam_my_listings",
   balance: "steam_wallet_balance",
   "trade-offers": "steam_trade_offers",
+  "game-price": "steam_game_price",
+  "account-history": "steam_account_history",
   fee: "steam_fee_calculate",
   "sell-plan": "steam_sell_plan",
   "prepare-listing": "steam_prepare_listing",
@@ -77,10 +80,11 @@ const POSITIONAL_MAP: Record<string, string> = {
   reconcile: "planId",
   "prepare-update": "listingId",
   "prepare-cancel": "listingId",
+  "game-price": "search",
 };
 
 export interface ParsedCli {
-  kind: "help" | "tools" | "call" | "local-fee" | "doctor" | "login-wait";
+  kind: "help" | "tools" | "call" | "local-fee" | "doctor" | "login-wait" | "batch-list";
   url: string;
   explicitUrl: boolean;
   local: boolean;
@@ -89,6 +93,9 @@ export interface ParsedCli {
   sessionKey?: string;
   toolName?: string;
   args: Record<string, unknown>;
+  planIds?: string[];
+  prices?: number[];
+  delayMs?: number;
   qrOut?: string;
   qrAscii?: boolean;
   table?: boolean;
@@ -276,6 +283,39 @@ export function parseCliArgs(
     };
   }
 
+  if (command === "batch-list") {
+    const rawPrices = typeof flags.prices === "string" ? flags.prices : "";
+    const prices = rawPrices
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean)
+      .map((v) => {
+        const n = Number(v);
+        if (!Number.isSafeInteger(n) || n < 1) {
+          throw new Error(`Invalid price "${v}" in --prices (expected positive integer fen)`);
+        }
+        return n;
+      });
+    if (prices.length === 0) {
+      throw new Error("Usage: steam-market batch-list --market-hash-name <name> --prices 333,336,340 [--delay-ms 1500]");
+    }
+    const rawDelay = flags.delayMs === undefined ? 1500 : Number(flags.delayMs);
+    const delayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.min(rawDelay, 30_000) : 1500;
+    return {
+      kind: "batch-list",
+      url,
+      explicitUrl,
+      local,
+      proxy,
+      sessionKey,
+      token: resolvedToken,
+      prices,
+      delayMs,
+      table,
+      args: { ...jsonArgs, ...flags },
+    };
+  }
+
   if (command === "tools") {
     return {
       kind: "tools",
@@ -327,6 +367,10 @@ export function parseCliArgs(
   if (positionalKey && positionals[1] !== undefined && merged[positionalKey] === undefined) {
     merged[positionalKey] = coerceValue(positionalKey, positionals[1]);
   }
+  const planIds =
+    command === "reconcile" && positionals.length > 1
+      ? positionals.slice(1)
+      : undefined;
   const rawTimeout = typeof merged.timeout === "number" ? merged.timeout : Number(merged.timeout ?? 180);
   const timeoutSeconds =
     Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 600) : 180;
@@ -355,6 +399,7 @@ export function parseCliArgs(
     sessionKey,
     token: resolvedToken,
     toolName,
+    planIds,
     qrOut,
     qrAscii,
     table,
@@ -476,6 +521,26 @@ export function formatTable(toolName: string, data: unknown): string {
       ];
     });
     return renderGrid(["EVENT", "DATE", "ITEM", "NET"], rows);
+  }
+
+  if (toolName === "steam_game_price") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no games found)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [str(r.id), str(r.name), str(r.priceFormatted, "-")];
+    });
+    return renderGrid(["APP_ID", "GAME", "PRICE"], rows);
+  }
+
+  if (toolName === "steam_account_history") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no account history rows)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [str(r.date), str(r.item), str(r.total), str(r.balance)];
+    });
+    return renderGrid(["DATE", "ITEM", "TOTAL", "BALANCE"], rows);
   }
 
   if (toolName === "steam_trade_offers") {
@@ -687,6 +752,9 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   listings         Current active listings (--page)
   balance          Steam wallet cash balance (cached 60s; pass --fresh to bypass)
   trade-offers     Peer-to-peer trade offer history (--search, --fresh, --table)
+  game-price <q>   Search Steam Store game prices (public JSON API, cached 10m)
+  account-history  Steam wallet purchase ledger (cached 5m; --limit, --fresh, --table)
+  batch-list       Prepare & execute multiple listings serially in one process (--market-hash-name, --prices 333,336, --delay-ms 1500)
   sell-plan        Group marketable inventory with current prices (--limit, --currency)
   prepare-listing  Prepare sell plan (--market-hash-name, --quantity, --asset-id, --asset-ids, --buyer-pays-cents)
   prepare-update   Prepare price change (--listing-id, --buyer-pays-cents)
@@ -743,6 +811,66 @@ export async function runCli(
       out(JSON.stringify(report, null, 2));
     }
     return report.ok ? 0 : 1;
+  }
+
+  if (
+    parsed.kind === "call" &&
+    (parsed.toolName === "steam_prepare_listing" || parsed.toolName === "steam_prepare_update") &&
+    typeof parsed.args.buyerPaysCents === "number"
+  ) {
+    const check = suggestValidPrices(parsed.args.buyerPaysCents);
+    if (!check.exact) {
+      const hints = [
+        check.lower ? `¥${(check.lower / 100).toFixed(2)} (${check.lower})` : undefined,
+        check.higher ? `¥${(check.higher / 100).toFixed(2)} (${check.higher})` : undefined,
+      ]
+        .filter(Boolean)
+        .join(" or ");
+      err(
+        `Price ¥${(parsed.args.buyerPaysCents / 100).toFixed(2)} (${parsed.args.buyerPaysCents}) is unreachable under Steam's fee rounding (zero network call sent). Nearest valid prices: ${hints}.`,
+      );
+      return 1;
+    }
+  }
+
+  if (parsed.kind === "batch-list" && parsed.prices) {
+    const invalid: string[] = [];
+    for (const c of parsed.prices) {
+      const check = suggestValidPrices(c);
+      if (!check.exact) {
+        const hints = [check.lower, check.higher].filter((v) => v !== undefined).join("/");
+        invalid.push(`${c} (try ${hints})`);
+      }
+    }
+    if (invalid.length > 0) {
+      err(`Unreachable Steam price(s) (zero network call sent): ${invalid.join(", ")}`);
+      return 1;
+    }
+  }
+
+  // Public Steam Store search needs no login or token when running locally.
+  if (parsed.kind === "call" && parsed.toolName === "steam_game_price" && !parsed.explicitUrl) {
+    const q = typeof parsed.args.search === "string" ? parsed.args.search : "";
+    if (!q.trim()) {
+      err("Usage: steam-market game-price <search-term> [--cc CN] [--limit 10] [--table]");
+      return 1;
+    }
+    try {
+      const rows = await searchStoreGames(
+        q,
+        {
+          cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
+          limit: typeof parsed.args.limit === "number" ? parsed.args.limit : undefined,
+        },
+        io.fetch,
+      );
+      const data = { rows };
+      out(parsed.table ? formatTable("steam_game_price", data) : JSON.stringify(data, null, 2));
+      return 0;
+    } catch (e) {
+      err(formatNetworkError(e, { url: parsed.url, proxy: parsed.proxy, local: true }));
+      return 1;
+    }
   }
 
   if (parsed.kind === "local-fee") {
@@ -846,39 +974,109 @@ export async function runCli(
       return 0;
     }
 
-    if (parsed.wait && parsed.toolName === "steam_reconcile") {
+    if (parsed.kind === "batch-list" && parsed.prices) {
+      const marketHashName = parsed.args.marketHashName;
+      if (typeof marketHashName !== "string" || !marketHashName.trim()) {
+        err("Missing --market-hash-name for batch-list");
+        return 1;
+      }
+      const invRes = await client.callTool({
+        name: "steam_inventory",
+        arguments: { marketHashName },
+      });
+      const invContent = Array.isArray(invRes.content) ? invRes.content : [];
+      const invText = invContent.find((c: { type?: string; text?: string }) => c.type === "text");
+      if (invRes.isError) {
+        err(invText?.text ?? "Failed to read inventory");
+        return 1;
+      }
+      const items = (JSON.parse(invText?.text ?? "[]") as Array<{
+        assetid?: string;
+        assetId?: string;
+        marketable?: number | boolean;
+      }>).filter((x) => x.marketable === 1 || x.marketable === true);
+      if (items.length < parsed.prices.length) {
+        err(`Not enough marketable "${marketHashName}": need ${parsed.prices.length}, have ${items.length}.`);
+        return 1;
+      }
+      const results: Array<Record<string, unknown>> = [];
+      for (let i = 0; i < parsed.prices.length; i++) {
+        const assetId = String(items[i]!.assetid ?? items[i]!.assetId);
+        const buyerPaysCents = parsed.prices[i]!;
+        const prep = await client.callTool({
+          name: "steam_prepare_listing",
+          arguments: { assetId, buyerPaysCents },
+        });
+        const prepContent = Array.isArray(prep.content) ? prep.content : [];
+        const prepText = prepContent.find((c: { type?: string; text?: string }) => c.type === "text");
+        if (prep.isError) {
+          results.push({ assetId, buyerPaysCents, status: "prepare_failed", error: prepText?.text });
+          break;
+        }
+        const plan = JSON.parse(prepText?.text ?? "{}") as { id: string };
+        const exec = await client.callTool({
+          name: "steam_execute_plan",
+          arguments: { planId: plan.id },
+        });
+        const execContent = Array.isArray(exec.content) ? exec.content : [];
+        const execText = execContent.find((c: { type?: string; text?: string }) => c.type === "text");
+        const execData = JSON.parse(execText?.text ?? "{}") as {
+          status?: string;
+          items?: Array<{ listingId?: string; message?: string }>;
+        };
+        results.push({
+          assetId,
+          buyerPaysCents,
+          planId: plan.id,
+          status: exec.isError ? "error" : execData.status,
+          listingId: execData.items?.[0]?.listingId,
+          message: exec.isError ? execText?.text : execData.items?.[0]?.message,
+        });
+        if (i < parsed.prices.length - 1 && (parsed.delayMs ?? 0) > 0) {
+          await Bun.sleep(parsed.delayMs!);
+        }
+      }
+      out(JSON.stringify({ count: results.length, results }, null, 2));
+      return results.every((r) => r.status === "awaiting_guard" || r.status === "accepted" || r.status === "verified") ? 0 : 1;
+    }
+
+    if (parsed.toolName === "steam_reconcile" && (parsed.wait || (parsed.planIds && parsed.planIds.length > 1))) {
+      const ids = parsed.planIds?.length ? parsed.planIds : [String(parsed.args.planId)];
+      const pending = new Set(ids);
+      const finalResults = new Map<string, Record<string, unknown>>();
       const deadline = Date.now() + (parsed.timeoutSeconds ?? 180) * 1000;
-      let lastText = "";
-      let lastData: Record<string, unknown> | undefined;
-      while (Date.now() < deadline) {
-        const res = await client.callTool({ name: "steam_reconcile", arguments: parsed.args });
-        const content = Array.isArray(res.content) ? res.content : [];
-        const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
-        if (res.isError) {
-          err(textItem?.text ?? JSON.stringify(res, null, 2));
-          return 1;
+      do {
+        for (const planId of [...pending]) {
+          const res = await client.callTool({ name: "steam_reconcile", arguments: { planId } });
+          const content = Array.isArray(res.content) ? res.content : [];
+          const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+          if (res.isError) {
+            finalResults.set(planId, { id: planId, status: "error", message: textItem?.text });
+            pending.delete(planId);
+            continue;
+          }
+          const data = JSON.parse(textItem?.text ?? "{}") as Record<string, unknown>;
+          const status = typeof data.status === "string" ? data.status : "";
+          finalResults.set(planId, data);
+          if (!parsed.wait || (status && status !== "awaiting_guard" && status !== "checking" && status !== "sending")) {
+            pending.delete(planId);
+          }
         }
-        lastText = textItem?.text ?? "";
-        try {
-          lastData = JSON.parse(lastText) as Record<string, unknown>;
-        } catch {
-          out(lastText);
-          return 0;
-        }
-        const status = typeof lastData.status === "string" ? lastData.status : "";
-        if (status && status !== "awaiting_guard" && status !== "checking" && status !== "sending") {
-          out(parsed.table ? formatTable("steam_plan_status", lastData) : JSON.stringify(lastData, null, 2));
-          return status === "verified" ? 0 : 1;
-        }
+        if (pending.size === 0 || !parsed.wait) break;
         await Bun.sleep(4000);
+      } while (Date.now() < deadline);
+
+      const list = ids.map((id) => finalResults.get(id) ?? { id, status: "unknown" });
+      out(
+        parsed.table
+          ? formatTable("steam_plan_status", list.length === 1 ? list[0] : list)
+          : JSON.stringify(list.length === 1 ? list[0] : list, null, 2),
+      );
+      if (pending.size > 0) {
+        err(`Timed out waiting for ${pending.size} plan(s).`);
+        return 1;
       }
-      if (lastData) {
-        out(parsed.table ? formatTable("steam_plan_status", lastData) : JSON.stringify(lastData, null, 2));
-      } else if (lastText) {
-        out(lastText);
-      }
-      err("Timed out waiting for Steam Mobile confirmation.");
-      return 1;
+      return list.every((r) => r.status === "verified") ? 0 : 1;
     }
 
     const result = await client.callTool({

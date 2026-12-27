@@ -70,3 +70,31 @@ export function estimate(
     estimateOnly: true,
   };
 }
+
+/** Suggest the nearest Steam-representable buyer totals when `price` lands on a fee-rounding gap. */
+export function suggestValidPrices(
+  price: number,
+  steamRate?: number,
+  publisherRate?: number,
+  rules?: WalletRules,
+): { exact: boolean; lower?: number; higher?: number } {
+  if (estimate(price, steamRate, publisherRate, rules).exact) {
+    return { exact: true };
+  }
+  let lower: number | undefined;
+  let higher: number | undefined;
+  for (let d = 1; d <= 10; d++) {
+    if (lower === undefined && price - d >= 1) {
+      try {
+        if (estimate(price - d, steamRate, publisherRate, rules).exact) lower = price - d;
+      } catch {}
+    }
+    if (higher === undefined) {
+      try {
+        if (estimate(price + d, steamRate, publisherRate, rules).exact) higher = price + d;
+      } catch {}
+    }
+    if (lower !== undefined && higher !== undefined) break;
+  }
+  return { exact: false, lower, higher };
+}
