@@ -2,16 +2,6 @@ name: Release
 
 on:
   workflow_dispatch:
-    inputs:
-      aot_mode:
-        description: "Native AOT builds (none = standard packaging, macos = Mac only, all = every platform)"
-        type: choice
-        required: true
-        default: none
-        options:
-          - none
-          - macos
-          - all
   push:
     tags:
       - "v*"
@@ -22,19 +12,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    outputs:
-      mode: ${{ steps.build_mode.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select CLI build mode
-        id: build_mode
-        env:
-          MODE: ${{ inputs.aot_mode || vars.AOT_MODE || 'none' }}
-        run: |
-          case "$MODE" in
-            none|macos|all) echo "mode=$MODE" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::AOT_MODE must be none, macos or all"; exit 1 ;;
-          esac
       - name: Verify tag matches package.json version
         if: github.event_name == 'push'
         run: |
@@ -48,7 +27,7 @@ jobs:
 
   binaries:
     needs: verify
-    runs-on: ${{ matrix.aot && matrix.native_runner || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     strategy:
@@ -57,60 +36,24 @@ jobs:
         include:
           - target: bun-darwin-arm64
             name: steam-market-darwin-arm64
-            native_runner: macos-15
-            aot: ${{ needs.verify.outputs.mode != 'none' }}
           - target: bun-windows-x64
             name: steam-market-windows-x64.exe
-            native_runner: windows-2025
-            aot: ${{ needs.verify.outputs.mode == 'all' }}
           - target: bun-linux-x64
             name: steam-market-linux-x64
-            native_runner: ubuntu-latest
-            aot: ${{ needs.verify.outputs.mode == 'all' }}
           - target: bun-linux-arm64
             name: steam-market-linux-arm64
-            native_runner: ubuntu-24.04-arm
-            aot: ${{ needs.verify.outputs.mode == 'all' }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Standard build (${{ matrix.target }})
-        if: ${{ !matrix.aot }}
+      - name: Cross-compile (${{ matrix.target }})
         run: |
           mkdir -p dist
           bun build --compile --target=${{ matrix.target }} src/cli.ts --outfile dist/${{ matrix.name }}
-      - name: Native AOT build and offline smoke test (${{ matrix.target }})
-        if: matrix.aot
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          NAME: ${{ matrix.name }}
-        run: |
-          bun -e '
-            const os = process.platform === "win32" ? "windows" : process.platform;
-            const actual = `bun-${os}-${process.arch}`;
-            console.log("Native runner:", actual);
-            if (actual !== process.env.TARGET) throw new Error(`Expected ${process.env.TARGET}, got ${actual}`);
-          '
-          bun run build:aot
-          binary=dist/steam-market
-          if [[ -f "$binary.exe" ]]; then binary="$binary.exe"; fi
-          mv "$binary" "dist/$NAME"
-          "dist/$NAME" fee 555 | bun -e 'const fee = await Bun.stdin.json(); if (fee.sellerReceivesCents !== 483) process.exit(1)'
-      - name: Generate SHA-256
-        shell: bash
-        env:
-          NAME: ${{ matrix.name }}
-        run: |
           cd dist
-          if command -v sha256sum >/dev/null; then
-            sha256sum "$NAME" > "$NAME.sha256"
-          else
-            shasum -a 256 "$NAME" > "$NAME.sha256"
-          fi
+          sha256sum ${{ matrix.name }} > ${{ matrix.name }}.sha256
       - name: Upload artifact (manual run)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -123,6 +66,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/${{ matrix.name }}*
+          # Keep any Mac AOT replacement when the tag workflow is rerun.
+          overwrite_files: false
           generate_release_notes: true
 
   docker:

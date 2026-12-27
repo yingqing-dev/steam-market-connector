@@ -20,6 +20,7 @@
     "fmt:check": "bun fmt --no-script --check src scripts tests",
     "test": "bun test",
     "test:aot": "bun test --aot",
+    "release:mac": "bun scripts/release-mac.ts",
     "build:aot": "bun compile --trim --compile-autoload-dotenv --compile-autoload-bunfig src/cli.ts --outfile dist/steam-market"
   },
   "devDependencies": {
