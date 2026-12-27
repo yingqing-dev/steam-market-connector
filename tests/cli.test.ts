@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { App } from "../src/app";
-import { parseCliArgs, runCli, saveQrImage } from "../src/cli";
+import { formatTable, parseCliArgs, renderQrAscii, runCli, runDoctor, saveQrImage } from "../src/cli";
 import type { Config } from "../src/config";
 import { startHttpServer } from "../src/mcp/http";
 
@@ -18,6 +18,15 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   });
   expect(remoteFee.kind).toBe("call");
   expect(remoteFee.token).toBe("tok");
+
+  const doc = parseCliArgs(["doctor", "--table"], {});
+  expect(doc.kind).toBe("doctor");
+  expect(doc.table).toBe(true);
+
+  const login = parseCliArgs(["login-start", "--qr-out", "/tmp/qr.png", "--qr-ascii"], {});
+  expect(login.toolName).toBe("steam_login_start");
+  expect(login.qrOut).toBe("/tmp/qr.png");
+  expect(login.qrAscii).toBe(true);
 
   const list = parseCliArgs(
     [
@@ -61,7 +70,7 @@ test("fee runs completely offline without server or token", async () => {
   expect(JSON.parse(out.join("\n"))).toMatchObject({ sellerReceivesCents: 483, exact: true });
 });
 
-test("saveQrImage writes base64 PNG to disk", () => {
+test("saveQrImage writes base64 PNG and renderQrAscii produces terminal QR", async () => {
   const dir = mkdtempSync(join(tmpdir(), "steam-qr-"));
   const target = join(dir, "login.png");
   try {
@@ -69,8 +78,76 @@ test("saveQrImage writes base64 PNG to disk", () => {
     const saved = saveQrImage([{ type: "image", mimeType: "image/png", data: payload }], target);
     expect(saved).toBe(target);
     expect(readFileSync(target).toString("utf8")).toBe("fake-png-bytes");
+
+    const ascii = await renderQrAscii("https://s.team/q/1/2");
+    expect(ascii.length).toBeGreaterThan(20);
+    expect(ascii).toContain("\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("formatTable renders readable tables for inventory, listings, trades, and plans", () => {
+  const inv = formatTable("steam_inventory", [
+    { assetId: "12345", market_hash_name: "Recoil Case", marketable: true },
+  ]);
+  expect(inv).toContain("ASSET_ID");
+  expect(inv).toContain("Recoil Case");
+  expect(inv).toContain("yes");
+
+  const listings = formatTable("steam_my_listings", {
+    rows: [{ listingId: "99", name: "Recoil Case", buyerPaysCents: 185 }],
+  });
+  expect(listings).toContain("LISTING_ID");
+  expect(listings).toContain("¥1.85");
+
+  const trades = formatTable("steam_trade_history", {
+    rows: [{ event: "sold", date: "2026-12-27", name: "Recoil Case", amountCents: 158 }],
+  });
+  expect(trades).toContain("sold");
+  expect(trades).toContain("¥1.58");
+
+  const plans = formatTable("steam_pending_plans", [
+    { id: "p-1", status: "pending", expiresAt: "2026-12-27T12:00:00Z" },
+  ]);
+  expect(plans).toContain("PLAN_ID");
+  expect(plans).toContain("p-1");
+});
+
+test("doctor reports healthy checks against a live test server", async () => {
+  const config: Config = {
+    name: "steam-market-connector-test",
+    version: "0.1.0",
+    host: "127.0.0.1",
+    port: 0,
+    dbPath: ":memory:",
+  };
+  const app = new App(config);
+  const alice = app.users.createUser({ name: "alice" });
+  const token = app.users.createToken(alice.id, { scopes: "read,trade" }).token;
+  const server = startHttpServer(app);
+  const port = server.port;
+  if (port === undefined) throw new Error("HTTP test server has no port");
+  const url = `http://127.0.0.1:${port}/mcp`;
+
+  try {
+    const parsed = parseCliArgs(["doctor", "--url", url, "--token", token], {});
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes("steamcommunity.com")) {
+        return new Response(null, { status: 200 });
+      }
+      return fetch(input, init);
+    }) as typeof fetch;
+
+    const report = await runDoctor(parsed, { STEAM_CONNECTOR_TOKEN: token }, mockFetch);
+    const byName = Object.fromEntries(report.checks.map((c) => [c.name, c]));
+    expect(byName.bun?.ok).toBe(true);
+    expect(byName.token?.ok).toBe(true);
+    expect(byName.server?.ok).toBe(true);
+    expect(byName.steam_network?.ok).toBe(true);
+    expect(byName.session?.detail).toContain("no Steam session attached");
+  } finally {
+    await server.stop(true);
   }
 });
 

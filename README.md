@@ -52,13 +52,15 @@ Reads `STEAM_CONNECTOR_TOKEN` / `STEAM_CONNECTOR_URL`, or `~/.config/steam-marke
 ```sh
 # Works offline — no server or token required
 steam-market fee 555
+steam-market doctor --table
 
 # Session & market commands (connect to your running server)
 steam-market status
-steam-market login-start --qr-out /tmp/steam-qr.png
-steam-market inventory --search "Recoil Case"
+steam-market login-start --qr-out /tmp/steam-qr.png --qr-ascii
+steam-market inventory --search "Recoil Case" --table
 steam-market price "Recoil Case"
-steam-market listings
+steam-market listings --table
+steam-market trades --event sold --table
 
 # Trade commands (require 'trade' token scope)
 steam-market prepare-listing --market-hash-name "Recoil Case" --quantity 1 --buyer-pays-cents 185

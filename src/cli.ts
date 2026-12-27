@@ -1,12 +1,14 @@
 #!/usr/bin/env bun
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import QRCode from "qrcode";
 import { estimate } from "./steam/fees";
 
 const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
+const DEFAULT_TOKEN_RELATIVE = [".config", "steam-market-connector", "token"] as const;
 const INTEGER_KEYS = new Set([
   "appId",
   "currency",
@@ -64,13 +66,15 @@ const POSITIONAL_MAP: Record<string, string> = {
 };
 
 export interface ParsedCli {
-  kind: "help" | "tools" | "call" | "local-fee";
+  kind: "help" | "tools" | "call" | "local-fee" | "doctor";
   url: string;
   explicitUrl: boolean;
   token?: string;
   toolName?: string;
   args: Record<string, unknown>;
   qrOut?: string;
+  qrAscii?: boolean;
+  table?: boolean;
 }
 
 function kebabToCamel(key: string): string {
@@ -101,6 +105,13 @@ function coerceValue(camelKey: string, value: string): unknown {
   return value;
 }
 
+export function defaultTokenPath(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const home = env.HOME ?? homedir();
+  return join(home, ...DEFAULT_TOKEN_RELATIVE);
+}
+
 export function resolveToken(
   explicit?: string,
   env: Record<string, string | undefined> = process.env,
@@ -108,8 +119,7 @@ export function resolveToken(
   if (explicit) return explicit.trim();
   if (env.STEAM_CONNECTOR_TOKEN) return env.STEAM_CONNECTOR_TOKEN.trim();
 
-  const home = env.HOME ?? homedir();
-  const file = join(home, ".config", "steam-market-connector", "token");
+  const file = defaultTokenPath(env);
   try {
     const content = readFileSync(file, "utf8").trim();
     if (content) return content;
@@ -127,6 +137,8 @@ export function parseCliArgs(
   let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL);
   let token: string | undefined;
   let qrOut: string | undefined;
+  let qrAscii = false;
+  let table = false;
   let jsonArgs: Record<string, unknown> = {};
   const flags: Record<string, unknown> = {};
   const positionals: string[] = [];
@@ -135,6 +147,14 @@ export function parseCliArgs(
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help" || arg === "help") {
       return { kind: "help", url, explicitUrl, args: {} };
+    }
+    if (arg === "--table") {
+      table = true;
+      continue;
+    }
+    if (arg === "--qr-ascii") {
+      qrAscii = true;
+      continue;
     }
     if (arg === "--url" || arg === "--token" || arg === "--json" || arg === "--qr-out") {
       const next = argv[++i];
@@ -182,8 +202,12 @@ export function parseCliArgs(
 
   const resolvedToken = resolveToken(token, env);
 
+  if (command === "doctor") {
+    return { kind: "doctor", url, explicitUrl, token: resolvedToken, table, args: {} };
+  }
+
   if (command === "tools") {
-    return { kind: "tools", url, explicitUrl, token: resolvedToken, args: {} };
+    return { kind: "tools", url, explicitUrl, token: resolvedToken, table, args: {} };
   }
 
   if (command === "call") {
@@ -204,6 +228,8 @@ export function parseCliArgs(
       token: resolvedToken,
       toolName,
       qrOut,
+      qrAscii,
+      table,
       args: { ...jsonArgs, ...inlineJson, ...flags },
     };
   }
@@ -227,6 +253,7 @@ export function parseCliArgs(
       explicitUrl,
       token: resolvedToken,
       toolName,
+      table,
       args: merged,
     };
   }
@@ -238,6 +265,8 @@ export function parseCliArgs(
     token: resolvedToken,
     toolName,
     qrOut,
+    qrAscii,
+    table,
     args: merged,
   };
 }
@@ -253,6 +282,233 @@ export function saveQrImage(
   return qrOut;
 }
 
+export async function renderQrAscii(qrUrl: string): Promise<string> {
+  return await QRCode.toString(qrUrl, { type: "terminal", small: true });
+}
+
+function renderGrid(headers: string[], rows: string[][]): string {
+  const widths = headers.map((h, i) =>
+    Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
+  );
+  const pad = (cells: string[]) => cells.map((c, i) => (c ?? "").padEnd(widths[i]!)).join("  ");
+  const sep = widths.map((w) => "-".repeat(w)).join("  ");
+  return [pad(headers), sep, ...rows.map(pad)].join("\n");
+}
+
+function str(v: unknown, fallback = "-"): string {
+  if (v === null || v === undefined || v === "") return fallback;
+  return String(v);
+}
+
+function cents(v: unknown): string {
+  if (typeof v !== "number" || !Number.isFinite(v)) return "-";
+  return `¥${(v / 100).toFixed(2)}`;
+}
+
+export function formatTable(toolName: string, data: unknown): string {
+  const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
+
+  if (toolName === "steam_inventory" && Array.isArray(data)) {
+    if (data.length === 0) return "(empty inventory)";
+    const rows = data.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [
+        str(r.assetId ?? r.assetid),
+        str(r.market_hash_name ?? r.marketHashName ?? r.name),
+        r.marketable === true ? "yes" : r.marketable === false ? "no" : "-",
+      ];
+    });
+    return renderGrid(["ASSET_ID", "ITEM", "MARKETABLE"], rows);
+  }
+
+  if (toolName === "steam_my_listings") {
+    const list = Array.isArray(data)
+      ? data
+      : Array.isArray(obj?.rows)
+        ? obj.rows
+        : Array.isArray(obj?.listings)
+          ? obj.listings
+          : [];
+    if (list.length === 0) return "(no active listings)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [
+        str(r.listingId ?? r.listing_id ?? r.id),
+        str(r.name ?? r.marketHashName ?? r.marketKey),
+        cents(r.buyerPaysCents ?? r.price),
+        str(r.status ?? r.state ?? "active"),
+      ];
+    });
+    return renderGrid(["LISTING_ID", "ITEM", "PRICE", "STATE"], rows);
+  }
+
+  if (toolName === "steam_trade_history") {
+    const list = Array.isArray(data) ? data : Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no history rows)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [
+        str(r.event),
+        str(r.date ?? r.time ?? r.actedAt ?? r.timestamp),
+        str(r.name ?? r.marketKey ?? r.raw).slice(0, 48),
+        cents(r.amountCents),
+      ];
+    });
+    return renderGrid(["EVENT", "DATE", "ITEM", "NET"], rows);
+  }
+
+  if (toolName === "steam_pending_plans" || toolName === "steam_plan_status") {
+    const list = Array.isArray(data) ? data : obj?.id ? [obj] : [];
+    if (list.length === 0) return "(no plans)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [
+        str(r.id),
+        str(r.status),
+        str(r.expiresAt ?? r.updatedAt ?? r.createdAt),
+      ];
+    });
+    return renderGrid(["PLAN_ID", "STATUS", "TIME"], rows);
+  }
+
+  return JSON.stringify(data, null, 2);
+}
+
+export interface DoctorCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export async function runDoctor(
+  parsed: ParsedCli,
+  env: Record<string, string | undefined> = process.env,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
+  const checks: DoctorCheck[] = [];
+
+  // 1. Bun version
+  const bunVer = typeof Bun !== "undefined" ? Bun.version : "unknown";
+  const [major = 0, minor = 0] = bunVer.split(".").map((n) => Number(n));
+  const bunOk = major > 1 || (major === 1 && minor >= 5);
+  checks.push({
+    name: "bun",
+    ok: bunOk,
+    detail: bunOk ? `Bun ${bunVer}` : `Bun ${bunVer} (requires >= 1.5)`,
+  });
+
+  // 2. Token configuration & file permissions
+  const tokenFile = defaultTokenPath(env);
+  if (env.STEAM_CONNECTOR_TOKEN) {
+    checks.push({
+      name: "token",
+      ok: true,
+      detail: "configured via STEAM_CONNECTOR_TOKEN",
+    });
+  } else if (parsed.token) {
+    let modeDetail = `loaded from ${tokenFile}`;
+    let permOk = true;
+    try {
+      const mode = statSync(tokenFile).mode & 0o777;
+      const modeStr = mode.toString(8).padStart(4, "0");
+      if ((mode & 0o077) !== 0) {
+        permOk = false;
+        modeDetail = `${tokenFile} mode ${modeStr} (recommend chmod 600)`;
+      } else {
+        modeDetail = `${tokenFile} mode ${modeStr}`;
+      }
+    } catch {
+      modeDetail = "provided via --token";
+    }
+    checks.push({ name: "token", ok: permOk, detail: modeDetail });
+  } else {
+    checks.push({
+      name: "token",
+      ok: false,
+      detail: `missing (set STEAM_CONNECTOR_TOKEN or create ${tokenFile})`,
+    });
+  }
+
+  // 3. Server /health reachability
+  const healthUrl = new URL("/health", parsed.url).toString();
+  let serverUp = false;
+  try {
+    const res = await fetchFn(healthUrl, { signal: AbortSignal.timeout(2500) });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    serverUp = res.ok;
+    checks.push({
+      name: "server",
+      ok: res.ok,
+      detail: res.ok
+        ? `${healthUrl} ok (version=${str(body.version)})`
+        : `${healthUrl} HTTP ${res.status}`,
+    });
+  } catch (e) {
+    checks.push({
+      name: "server",
+      ok: false,
+      detail: `unreachable (${e instanceof Error ? e.message : String(e)}) — run 'bun run start' for Server mode`,
+    });
+  }
+
+  // 4. Session status (only when server + token are available)
+  if (serverUp && parsed.token) {
+    const client = new Client({ name: "steam-market-connector-doctor", version: "0.1.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
+      requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
+    });
+    try {
+      await client.connect(transport);
+      const res = await client.callTool({ name: "steam_session_status", arguments: {} });
+      const content = Array.isArray(res.content) ? res.content : [];
+      const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+      if (res.isError) {
+        checks.push({ name: "session", ok: false, detail: str(textItem?.text, "tool error") });
+      } else {
+        const status = JSON.parse(textItem?.text ?? "{}") as Record<string, unknown>;
+        const sess = (status.session ?? {}) as Record<string, unknown>;
+        const attached = Boolean(sess.attached ?? sess.authenticated);
+        checks.push({
+          name: "session",
+          ok: attached,
+          detail: attached
+            ? `attached (steamId=${str(sess.steamId ?? status.linkedSteamId)})`
+            : "authenticated to server, no Steam session attached yet",
+        });
+      }
+    } catch (e) {
+      checks.push({
+        name: "session",
+        ok: false,
+        detail: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      await client.close().catch(() => {});
+    }
+  }
+
+  // 5. Direct network check to Steam Community Market
+  try {
+    const res = await fetchFn("https://steamcommunity.com/market/", {
+      method: "HEAD",
+      signal: AbortSignal.timeout(4000),
+    });
+    checks.push({
+      name: "steam_network",
+      ok: res.status >= 200 && res.status < 500,
+      detail: `steamcommunity.com/market HTTP ${res.status}`,
+    });
+  } catch (e) {
+    checks.push({
+      name: "steam_network",
+      ok: false,
+      detail: `unreachable (${e instanceof Error ? e.message : String(e)}) — proxy is normally required in mainland China`,
+    });
+  }
+
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
 export function helpText(): string {
   return `steam-market-connector CLI
 
@@ -263,16 +519,19 @@ Global options:
   --url <url>      Server MCP endpoint (default: ${DEFAULT_URL}, env: STEAM_CONNECTOR_URL)
   --token <token>  Bearer token (env: STEAM_CONNECTOR_TOKEN, or ~/.config/steam-market-connector/token)
   --json <object>  Pass raw JSON arguments merged with flags
+  --table          Print compact table output (inventory, listings, trades, pending, plan, doctor)
   --qr-out <path>  Save QR image PNG from login-start to disk
+  --qr-ascii       Print a terminal ASCII QR code for login-start
 
 Offline commands (no server required):
   fee <cents>      Estimate Steam & publisher fees locally (e.g. fee 555)
+  doctor           Check Bun version, token perms, server health, session, and Steam reachability
 
 Server commands (require a running 'bun run start' server; CLI never auto-starts it):
   tools            List all tools exposed by the server
   call <tool> [j]  Call any MCP tool directly by name
   status           Show user, linked Steam id, session and QR login state
-  login-start      Start Steam Mobile QR login (use --qr-out <path> to save PNG)
+  login-start      Start Steam Mobile QR login (supports --qr-out <path> and --qr-ascii)
   login-status     Poll QR login state
   login-cancel     Cancel pending QR login
   attach           Attach community cookie (--cookie <header>)
@@ -301,6 +560,7 @@ export async function runCli(
     env?: Record<string, string | undefined>;
     stdout?: (text: string) => void;
     stderr?: (text: string) => void;
+    fetch?: typeof fetch;
   } = {},
 ): Promise<number> {
   const out = io.stdout ?? ((s: string) => process.stdout.write(s + "\n"));
@@ -319,14 +579,29 @@ export async function runCli(
     return 0;
   }
 
+  if (parsed.kind === "doctor") {
+    const report = await runDoctor(parsed, io.env, io.fetch);
+    if (parsed.table) {
+      out(
+        renderGrid(
+          ["CHECK", "STATUS", "DETAIL"],
+          report.checks.map((c) => [c.name, c.ok ? "ok" : "warn", c.detail]),
+        ),
+      );
+    } else {
+      out(JSON.stringify(report, null, 2));
+    }
+    return report.ok ? 0 : 1;
+  }
+
   if (parsed.kind === "local-fee") {
-    const cents = parsed.args.buyerPaysCents;
-    if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents < 1) {
+    const centsVal = parsed.args.buyerPaysCents;
+    if (typeof centsVal !== "number" || !Number.isSafeInteger(centsVal) || centsVal < 1) {
       err("Usage: steam-market fee <positive-integer-cents> [--steam-rate N] [--publisher-rate N]");
       return 1;
     }
     const result = estimate(
-      cents,
+      centsVal,
       typeof parsed.args.steamRate === "number" ? parsed.args.steamRate : undefined,
       typeof parsed.args.publisherRate === "number" ? parsed.args.publisherRate : undefined,
       {
@@ -354,13 +629,21 @@ export async function runCli(
     await client.connect(transport);
     if (parsed.kind === "tools") {
       const result = await client.listTools();
-      out(
-        JSON.stringify(
-          result.tools.map((t) => ({ name: t.name, title: t.title, description: t.description })),
-          null,
-          2,
-        ),
-      );
+      const tools = result.tools.map((t) => ({
+        name: t.name,
+        title: t.title,
+        description: t.description,
+      }));
+      if (parsed.table) {
+        out(
+          renderGrid(
+            ["TOOL", "TITLE"],
+            tools.map((t) => [t.name, str(t.title)]),
+          ),
+        );
+      } else {
+        out(JSON.stringify(tools, null, 2));
+      }
       return 0;
     }
 
@@ -386,7 +669,19 @@ export async function runCli(
         if (savedQr && data && typeof data === "object") {
           data.qrImagePath = savedQr;
         }
-        out(JSON.stringify(data, null, 2));
+        if (parsed.table) {
+          out(formatTable(parsed.toolName!, data));
+        } else {
+          out(JSON.stringify(data, null, 2));
+        }
+        if (
+          parsed.qrAscii &&
+          parsed.toolName === "steam_login_start" &&
+          typeof data?.qrUrl === "string"
+        ) {
+          const ascii = await renderQrAscii(data.qrUrl);
+          err(ascii.trimEnd());
+        }
       } catch {
         out(textItem.text);
       }
