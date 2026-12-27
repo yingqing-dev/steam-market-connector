@@ -1,60 +1,59 @@
 # Steam Market Connector
 
-Current version: **0.1.2** · License: [MIT](LICENSE)
+当前版本：**0.1.2** · 开源协议：[MIT](LICENSE)
 
-Bun-based, multi-user **Steam Community Market AI Connector**. One clean core engine exposes both **MCP** and **CLI** interfaces with scoped Bearer tokens, isolated in-memory Steam sessions, and audited trade plans.
+基于 Bun 的多用户 **Steam 社区市场 AI 连接器**。通过**唯一核心引擎**同时暴露 **MCP** 与 **CLI** 两种入口，内置分级 Bearer Token 鉴权、会话隔离（默认纯内存，可选加密持久化）以及两段式可审计交易计划。
 
-## Choose the mode you need
+## 先选一种使用模式
 
-Most users only need **one** of these three modes — they share the same core logic without forcing unused infrastructure on you:
+大部分用户只需要选**其中一种**，三种模式共用同一套核心逻辑，不会把不需要的后台服务强加给你：
 
-| Mode | Best for | Needs a background server? | Command |
+| 模式 | 适合谁 | 需要常驻后台服务吗？ | 启动命令 |
 | --- | --- | --- | --- |
-| **CLI mode** | Terminal users, shell scripts, mid-session agents without MCP mounted | **No** for offline commands (`fee`); connects to an existing server for session/market commands (never auto-starts a daemon) | `steam-market ...` / `bun run cli -- ...` |
-| **MCP stdio mode** | Desktop hosts (Claude Desktop, Cursor) that manage the child process for you | **No** (host spawns and stops it automatically) | `bun run stdio` |
-| **Server mode** (HTTP MCP) | Multi-user setups, persistent in-memory Steam sessions, shared by multiple agents/CLIs | **Yes** (run manually or manage with `launchd`/`systemd`) | `bun run start` |
+| **CLI 模式** | 终端用户、Shell 脚本、会话中途未挂载 MCP 的 Agent | 离线命令（`fee` / `doctor`）**不需要**；会话命令连接已有服务（绝不偷偷拉起后台） | `steam-market ...` / `bun run cli -- ...` |
+| **MCP stdio 模式** | Claude Desktop、Cursor 等自带进程托管的宿主 | **不需要**（宿主按需拉起与退出） | `bun run stdio` |
+| **Server 模式**（HTTP MCP） | 多用户部署、长期挂着 Steam 会话、多人/多端共用 | **需要**（可手动运行或配 `launchd` / `systemd`） | `bun run start` |
 
-## Requirements
+## 环境要求
 
 - Bun 1.5+
-- A Steam account with access to the Community Market
-- A network path to `steamcommunity.com` (from mainland China this normally requires a proxy)
+- 可访问 Steam 社区市场的账号
+- 能连通 `steamcommunity.com` 的网络环境（中国大陆通常需要代理）
 
-## Quick start
+## 快速开始
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 
-# Optional: install the global 'steam-market' command AND symlink the Agent Skill into ~/.agents/skills/
+# 可选：一键挂载全局 `steam-market` 命令，并把配套 Agent Skill 软链到 ~/.agents/skills/
 bun run link
-# Note: `bun link` points to this directory's code (re-running it in another
-# clone/worktree overwrites the link), while the Bun version at runtime comes
-# from whichever directory you invoke `steam-market` from (`#!/usr/bin/env bun`).
+# 说明：`bun run link` 指向当前目录的代码（在其他克隆/worktree 再次执行会覆盖软链）；
+# 运行 `steam-market` 时的 Bun 版本则取决于执行命令时所在目录的 PATH / mise 环境（#!/usr/bin/env bun）。
 
-# Create a user and a trade-capable token (kept private)
+# 创建用户与带交易权限的 Token（注意妥善保存，文件权限 0600）
 bun run admin -- user create \
   --name yingqing \
   --scope read,trade \
   --token-label local \
   --token-out "$HOME/.config/steam-market-connector/token"
 
-# Start the HTTP server (default 127.0.0.1:8787) only when using Server / remote CLI mode
+# 仅在使用 Server 模式 / 远程 CLI 模式时启动（默认 127.0.0.1:8787）
 bun run start
 ```
 
-Health check: `GET http://127.0.0.1:8787/health`.
-MCP endpoint: `http://127.0.0.1:8787/mcp`.
+健康检查：`GET http://127.0.0.1:8787/health`  
+MCP 端点：`http://127.0.0.1:8787/mcp`
 
-## CLI usage
+## CLI 用法
 
-Reads `STEAM_CONNECTOR_TOKEN` / `STEAM_CONNECTOR_URL`, or `~/.config/steam-market-connector/token`.
+CLI 自动读取 `STEAM_CONNECTOR_TOKEN` / `STEAM_CONNECTOR_URL`，或 `~/.config/steam-market-connector/token`。
 
 ```sh
-# Works offline — no server or token required
+# 离线可用——不需要启动服务，也不需要 Token
 steam-market fee 555
 steam-market doctor --table
 
-# Session & market commands (connect to your running server)
+# 会话与行情查询（连接正在运行的 Server）
 steam-market status
 steam-market login-start --qr-out /tmp/steam-qr.png --qr-ascii
 steam-market inventory --search "Recoil Case" --table
@@ -62,21 +61,21 @@ steam-market price "Recoil Case"
 steam-market listings --table
 steam-market trades --event sold --table
 
-# Trade commands (require 'trade' token scope)
+# 交易命令（需要 Token 具备 trade scope）
 steam-market prepare-listing --market-hash-name "Recoil Case" --quantity 1 --buyer-pays-cents 185
 steam-market execute <planId>
 steam-market reconcile <planId>
 
-# Escape hatch for any MCP tool
+# 通用逃生舱：调用任意已注册的 MCP 工具
 steam-market tools
 steam-market call steam_fee_calculate '{"buyerPaysCents":555}'
 ```
 
-If you didn't run `bun link`, replace `steam-market` with `bun run cli --`.
+未执行 `bun run link` 时，将 `steam-market` 替换为 `bun run cli --` 即可。
 
-## MCP usage
+## MCP 用法
 
-### Streamable HTTP (Server mode)
+### Streamable HTTP（Server 模式）
 
 ```json
 {
@@ -87,44 +86,44 @@ If you didn't run `bun link`, replace `steam-market` with `bun run cli --`.
 }
 ```
 
-### Stdio (no background server)
+### Stdio（无需常驻后台）
 
 ```sh
 STEAM_MCP_TOKEN="$(cat "$HOME/.config/steam-market-connector/token")" bun run stdio
 ```
 
-## Tools
+## 工具一览
 
-| Tool | CLI shortcut | Scope | Purpose |
+| MCP 工具 | CLI 子命令 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `steam_session_status` | `status` | authenticated | Show user, linked Steam id, session and QR login state |
-| `steam_login_start` | `login-start` | authenticated | Start QR login; save PNG with `--qr-out <path>` in CLI |
-| `steam_login_status` | `login-status` | authenticated | Poll QR login state |
-| `steam_login_cancel` | `login-cancel` | authenticated | Cancel a pending QR login |
-| `steam_attach_session` | `attach` | authenticated | Attach a community cookie session |
-| `steam_logout` | `logout` | authenticated | Drop the Steam session and pending plans |
-| `steam_inventory` | `inventory` | authenticated | List inventory assets with filters |
-| `steam_item_price` | `price` | authenticated | Price overview plus direct order book |
-| `steam_order_book` | `book` | authenticated | Bid/ask levels by asset, name or `itemNameId` |
-| `steam_price_history` | `history` | authenticated | Median sale series and volume |
-| `steam_trade_history` | `trades` | authenticated | Signed-in market history with filters |
-| `steam_my_listings` | `listings` | authenticated | Current active listings |
-| `steam_fee_calculate` | `fee` | none (CLI) / authenticated (MCP) | Local fee estimate |
-| `steam_sell_plan` | `sell-plan` | authenticated | Group marketable inventory with current prices |
-| `steam_prepare_listing` | `prepare-listing` | `trade` | Prepare a sell plan using live fees |
-| `steam_prepare_update` | `prepare-update` | `trade` | Prepare a price-change plan |
-| `steam_prepare_cancel` | `prepare-cancel` | `trade` | Prepare a cancellation plan |
-| `steam_execute_plan` | `execute` | `trade` | Recheck and execute a prepared plan |
-| `steam_dismiss_plan` | `dismiss` | `trade` | Discard an unexecuted plan |
-| `steam_pending_plans` | `pending` | authenticated | List unexecuted plans |
-| `steam_plan_status` | `plan` | authenticated | Read a plan, or recent plans |
-| `steam_reconcile` | `reconcile` | authenticated | Recheck a plan's listings without submitting again |
+| `steam_session_status` | `status` | 已认证 | 查看当前用户、绑定 Steam ID、会话与扫码状态 |
+| `steam_login_start` | `login-start` | 已认证 | 发起手机扫码登录（CLI 支持 `--qr-out` 存图与 `--qr-ascii` 终端打印） |
+| `steam_login_status` | `login-status` | 已认证 | 轮询扫码登录状态 |
+| `steam_login_cancel` | `login-cancel` | 已认证 | 取消进行中的扫码登录 |
+| `steam_attach_session` | `attach` | 已认证 | 挂载现有 Steam 社区 Cookie 会话 |
+| `steam_logout` | `logout` | 已认证 | 退出会话并清理待执行计划与持久化密文 |
+| `steam_inventory` | `inventory` | 已认证 | 查询库存资产（支持多条件过滤） |
+| `steam_item_price` | `price` | 已认证 | 价格概览 + 盘口直查 |
+| `steam_order_book` | `book` | 已认证 | 买卖深度（支持物品名、assetId 或 `itemNameId`） |
+| `steam_price_history` | `history` | 已认证 | 历史成交中位价与成交量 |
+| `steam_trade_history` | `trades` | 已认证 | 市场成交历史（支持分页与过滤） |
+| `steam_my_listings` | `listings` | 已认证 | 当前在售挂单 |
+| `steam_fee_calculate` | `fee` | CLI 离线免权 / MCP 已认证 | 本地手续费估算 |
+| `steam_sell_plan` | `sell-plan` | 已认证 | 汇总可交易库存与当前价格（只读） |
+| `steam_prepare_listing` | `prepare-listing` | `trade` | 按实时费率生成上架计划（5 分钟有效） |
+| `steam_prepare_update` | `prepare-update` | `trade` | 生成改价计划 |
+| `steam_prepare_cancel` | `prepare-cancel` | `trade` | 生成撤单计划 |
+| `steam_execute_plan` | `execute` | `trade` | 实时复核并立即执行计划 |
+| `steam_dismiss_plan` | `dismiss` | `trade` | 放弃未执行计划 |
+| `steam_pending_plans` | `pending` | 已认证 | 查看待执行计划 |
+| `steam_plan_status` | `plan` | 已认证 | 查看单个或近期计划状态 |
+| `steam_reconcile` | `reconcile` | 已认证 | 回查核对挂单状态（不重复提交） |
 
-Plans expire after five minutes. `verified` means the listing was found in Steam's listing page; it is **not** a sale status. Check `steam_trade_history` for sales. When Steam asks for Mobile confirmation, the plan stays `awaiting_guard` until reconciled.
+> 注意：计划状态 `verified` 仅代表已在 Steam 在售列表核对到挂单，**不代表已成交**；成交记录请查询 `steam_trade_history`（`steam-market trades --event sold`）。Steam 要求手机令牌确认时，计划停留在 `awaiting_guard`，确认后调用 `reconcile` 核对。
 
-## Admin CLI
+## 管理 CLI
 
-`bun run admin` manages users, tokens, and Steam ID links only:
+`bun run admin` 仅负责用户、Token 与 Steam ID 绑定管理：
 
 ```sh
 bun run admin -- user create --name alice --scope read,trade --token-out /path/to/token
@@ -136,18 +135,18 @@ bun run admin -- token list --user <user-id>
 bun run admin -- token revoke <token-id>
 ```
 
-## Security model
+## 安全模型
 
-- Default binding is `127.0.0.1`. For remote multi-user access, put TLS and access control in front.
-- Tokens are stored as SHA-256 hashes; grant `trade` scope only to callers that should prepare or execute market actions.
-- Steam session cookies remain strictly in memory by default and are never logged or echoed in errors. To opt into encrypted persistence across restarts using the existing SQLite database, set `STEAM_CONNECTOR_SESSION_KEY` (AES-256-GCM); logging out immediately deletes the stored ciphertext.
-- Steam Guard / Mobile confirmation remains Steam's own final human check when requested.
+- 服务默认仅绑定 `127.0.0.1`；若需远程多用户访问，请在前方配置 TLS 与访问控制。
+- Token 在 SQLite 中仅保存 SHA-256 哈希；只给需要下单的调用方授予 `trade` scope。
+- Steam 会话 Cookie **默认仅驻留内存**，绝不写入日志或报错。如需重启自动恢复会话，可显式设置环境变量 `STEAM_CONNECTOR_SESSION_KEY` 启用现有 SQLite 中的 AES-256-GCM 加密持久化表 `encrypted_sessions`；退出登录时立即删除密文。
+- Steam 自身的手机令牌确认仍是最终的人类确认边界。
 
-## Development
+## 开发与验证
 
 ```sh
-bun run check   # TypeScript
-bun test        # unit + MCP HTTP + CLI tests
+bun run check   # TypeScript 类型检查
+bun test        # 单元测试、MCP HTTP 联调、CLI 与全局一致性测试
 ```
 
-See [docs/architecture.md](docs/architecture.md) and [docs/tools.md](docs/tools.md).
+更多细节见 [docs/architecture.md](docs/architecture.md)、[docs/tools.md](docs/tools.md) 与 [AGENTS.md](AGENTS.md)。

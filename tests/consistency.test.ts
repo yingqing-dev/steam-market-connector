@@ -14,7 +14,7 @@ test("version is consistent across package.json, config, README, and live MCP se
   expect(loadConfig({}).version).toBe(pkg.version);
 
   const readme = readFileSync("README.md", "utf8");
-  expect(readme).toContain(`Current version: **${pkg.version}**`);
+  expect(readme).toContain(`当前版本：**${pkg.version}**`);
 
   const config: Config = {
     name: "steam-market-connector",

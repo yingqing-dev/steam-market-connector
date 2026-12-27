@@ -20,7 +20,7 @@ Repository-level guidelines for AI coding agents working on `steam-market-connec
 ## Versioning & consistency
 
 - Single source of truth for version: `package.json` (imported via `src/version.ts`). Never hardcode version numbers in `src/config.ts` or `src/cli.ts`.
-- Keep `README.md` version string (`Current version: **x.y.z**`) in sync with `package.json`; `tests/consistency.test.ts` enforces this as well as 1:1 parity between registered MCP tools and CLI `COMMAND_TO_TOOL`.
+- Keep `README.md` version string (`当前版本：**x.y.z**`) in sync with `package.json`; `tests/consistency.test.ts` enforces this as well as 1:1 parity between registered MCP tools and CLI `COMMAND_TO_TOOL`.
 - During early `0.1.x` development, bump patch versions (`0.1.1`, `0.1.2`, ...) unless explicitly instructed otherwise.
 
 ## Verification
