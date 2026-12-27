@@ -27,6 +27,9 @@ bun install --frozen-lockfile --ignore-scripts
 
 # Optional: install the global 'steam-market' command
 bun link
+# Note: `bun link` points to this directory's code (re-running it in another
+# clone/worktree overwrites the link), while the Bun version at runtime comes
+# from whichever directory you invoke `steam-market` from (`#!/usr/bin/env bun`).
 
 # Create a user and a trade-capable token (kept private)
 bun run admin -- user create \
