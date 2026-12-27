@@ -1,4 +1,5 @@
 import type { Identity } from "./login";
+import { hasAsciiControl } from "../ascii";
 
 const COOKIE_LIMIT = 32768;
 
@@ -18,10 +19,17 @@ export function sessionIdFromCookie(cookie: string | undefined) {
 // Accept a locally supplied Steam Community cookie header. Only the two
 // cookies needed for the market session are retained.
 export function parseCommunitySession(raw: string): Identity {
-  if (typeof raw !== "string" || raw.length > COOKIE_LIMIT || /[\x00-\x1f\x7f]/.test(raw))
+  if (
+    typeof raw !== "string" ||
+    raw.length > COOKIE_LIMIT ||
+    hasAsciiControl(raw)
+  )
     throw Error("Invalid session input");
   const fields = new Map<string, string>();
-  for (const pair of raw.trim().replace(/^cookie:\s*/i, "").split(";")) {
+  for (const pair of raw
+    .trim()
+    .replace(/^cookie:\s*/i, "")
+    .split(";")) {
     const i = pair.indexOf("=");
     if (i === -1) continue;
     const key = pair.slice(0, i).trim();
@@ -37,10 +45,7 @@ export function parseCommunitySession(raw: string): Identity {
   if (!steamId || !login) throw Error("Missing Steam Community credentials");
   return {
     steamId,
-    cookie:
-      "steamLoginSecure=" +
-      login +
-      (sid ? "; sessionid=" + sid : ""),
+    cookie: "steamLoginSecure=" + login + (sid ? "; sessionid=" + sid : ""),
   };
 }
 
@@ -63,9 +68,13 @@ export async function completeSessionId(
     },
     signal: AbortSignal.timeout(15000),
   });
-  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  const headers = response.headers as Headers & {
+    getSetCookie?: () => string[];
+  };
   const setCookie =
-    headers.getSetCookie?.().join("; ") ?? response.headers.get("set-cookie") ?? "";
+    headers.getSetCookie?.().join("; ") ??
+    response.headers.get("set-cookie") ??
+    "";
   const sid = setCookie.match(/(?:^|;\s*)sessionid=([^;]+)/)?.[1];
   if (response.status !== 200 || !sid)
     throw Error("Steam did not issue a community session id");

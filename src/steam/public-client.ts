@@ -32,10 +32,20 @@ export interface FeaturedItem {
   priceFormatted?: string;
 }
 
-function formatCents(cents: number | undefined, currency: string | undefined): string | undefined {
+function formatCents(
+  cents: number | undefined,
+  currency: string | undefined,
+): string | undefined {
   if (cents === undefined) return undefined;
   if (cents === 0) return "Free";
-  const sym = currency === "CNY" ? "¥" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
+  const sym =
+    currency === "CNY"
+      ? "¥"
+      : currency === "USD"
+        ? "$"
+        : currency === "EUR"
+          ? "€"
+          : "";
   return `${sym}${(cents / 100).toFixed(2)}`;
 }
 
@@ -68,13 +78,18 @@ export class PublicSteamClient {
       `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}` +
       `&l=${encodeURIComponent(lang)}&cc=${encodeURIComponent(cc)}`;
     const data = await this.getJson<{
-      items?: Array<{ id: number; name: string; price?: { currency?: string; final?: number } }>;
+      items?: Array<{
+        id: number;
+        name: string;
+        price?: { currency?: string; final?: number };
+      }>;
     }>(url, "Steam storesearch");
     return (data.items ?? []).slice(0, limit).map((item) => ({
       id: item.id,
       name: item.name,
       currency: item.price?.currency,
-      priceCents: typeof item.price?.final === "number" ? item.price.final : undefined,
+      priceCents:
+        typeof item.price?.final === "number" ? item.price.final : undefined,
       priceFormatted: formatCents(item.price?.final, item.price?.currency),
       storeUrl: `https://store.steampowered.com/app/${item.id}/`,
     }));
@@ -114,7 +129,9 @@ export class PublicSteamClient {
     >(url, "Steam appdetails");
     const entry = data[String(appId)];
     if (!entry?.success || !entry.data) {
-      throw new Error(`Steam app ${appId} not found or unavailable in region ${cc}`);
+      throw new Error(
+        `Steam app ${appId} not found or unavailable in region ${cc}`,
+      );
     }
     const d = entry.data;
     const po = d.price_overview;
@@ -136,7 +153,11 @@ export class PublicSteamClient {
   }
 
   async getFeatured(
-    options: { cc?: string; language?: string; category?: "specials" | "top_sellers" } = {},
+    options: {
+      cc?: string;
+      language?: string;
+      category?: "specials" | "top_sellers";
+    } = {},
   ): Promise<FeaturedItem[]> {
     const cc = options.cc ?? "CN";
     const lang = options.language ?? "schinese";
@@ -169,12 +190,13 @@ export class PublicSteamClient {
     }));
   }
 
-  async getPlayerCount(appId: number): Promise<{ appId: number; playerCount: number }> {
+  async getPlayerCount(
+    appId: number,
+  ): Promise<{ appId: number; playerCount: number }> {
     const url = `https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`;
-    const data = await this.getJson<{ response?: { player_count?: number; result?: number } }>(
-      url,
-      "Steam GetNumberOfCurrentPlayers",
-    );
+    const data = await this.getJson<{
+      response?: { player_count?: number; result?: number };
+    }>(url, "Steam GetNumberOfCurrentPlayers");
     if (typeof data.response?.player_count !== "number") {
       throw new Error(`Player count unavailable for app ${appId}`);
     }

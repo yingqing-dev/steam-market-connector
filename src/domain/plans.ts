@@ -148,9 +148,13 @@ export class PlanStore {
           for (const item of this.decode(row).items) {
             if (
               targets.has(key(item.quote)) &&
-              ["sending", "checking", "unknown", "awaiting_guard", "accepted"].includes(
-                item.status,
-              )
+              [
+                "sending",
+                "checking",
+                "unknown",
+                "awaiting_guard",
+                "accepted",
+              ].includes(item.status)
             )
               throw new Error(
                 "Earlier operation unresolved for this target; reconcile first",
@@ -167,7 +171,9 @@ export class PlanStore {
     this.db
       .transaction(() => {
         const rows = this.db
-          .query("SELECT id FROM trade_plans WHERE user_id=? AND status IN ('pending','review')")
+          .query(
+            "SELECT id FROM trade_plans WHERE user_id=? AND status IN ('pending','review')",
+          )
           .all(this.userId) as { id: string }[];
         for (const row of rows) {
           const plan = this.get(row.id);
@@ -201,7 +207,9 @@ export function recoverInterruptedAll(db: Database): void {
 
 export function invalidatePendingAll(db: Database): void {
   const rows = db
-    .query("SELECT id, user_id FROM trade_plans WHERE status IN ('pending','review')")
+    .query(
+      "SELECT id, user_id FROM trade_plans WHERE status IN ('pending','review')",
+    )
     .all() as { id: string; user_id: string }[];
   for (const row of rows) {
     const store = new PlanStore(db, row.user_id);
@@ -226,6 +234,14 @@ export function migrateLegacyPlanRow(
   const status = row.status === "review" ? "expired" : row.status;
   db.run(
     "INSERT INTO trade_plans(id,user_id,payload,status,created_at,expires_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-    [row.id, userId, row.payload, status, row.created_at, row.expires_at, row.updated_at],
+    [
+      row.id,
+      userId,
+      row.payload,
+      status,
+      row.created_at,
+      row.expires_at,
+      row.updated_at,
+    ],
   );
 }

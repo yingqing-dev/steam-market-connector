@@ -27,7 +27,7 @@ function setup() {
 }
 
 test("plans are isolated by user", () => {
-  const { a, b, sa, sb } = setup();
+  const { sa, sb } = setup();
   const plan = sa.create([quote]);
   expect(sb.list()).toEqual([]);
   expect(() => sb.get(plan.id)).toThrow("Unknown plan");

@@ -2,7 +2,11 @@ import type { Config } from "./config";
 import { UserStore } from "./auth/users";
 import { openDatabase } from "./storage/database";
 import { Trades } from "./domain/trades";
-import { PlanStore, invalidatePendingAll, recoverInterruptedAll } from "./domain/plans";
+import {
+  PlanStore,
+  invalidatePendingAll,
+  recoverInterruptedAll,
+} from "./domain/plans";
 import { SessionManager } from "./domain/sessions";
 import { LoginManager } from "./domain/logins";
 import { MarketCache } from "./storage/market-cache";
@@ -37,10 +41,6 @@ export class App {
 
   trades(userId: string) {
     const session = this.sessions.require(userId);
-    return new Trades(
-      session.client,
-      this.planStore(userId),
-      session.market,
-    );
+    return new Trades(session.client, this.planStore(userId), session.market);
   }
 }

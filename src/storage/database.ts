@@ -13,9 +13,13 @@ export function openDatabase(path: string) {
 }
 
 export function initSchema(db: Database) {
-  const legacy = db.query("PRAGMA table_info(trade_plans)").all() as { name: string }[];
+  const legacy = db.query("PRAGMA table_info(trade_plans)").all() as {
+    name: string;
+  }[];
   if (legacy.length && !legacy.some((c) => c.name === "user_id"))
-    throw new Error("Incompatible database schema: trade_plans is missing user_id.");
+    throw new Error(
+      "Incompatible database schema: trade_plans is missing user_id.",
+    );
   db.run(`
     CREATE TABLE IF NOT EXISTS users(
       id TEXT PRIMARY KEY,
@@ -61,7 +65,11 @@ export function initSchema(db: Database) {
       cached_at TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     )`);
-  db.run("CREATE INDEX IF NOT EXISTS idx_market_cache_expires ON market_cache(expires_at)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_trade_plans_user ON trade_plans(user_id, status)");
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_market_cache_expires ON market_cache(expires_at)",
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_trade_plans_user ON trade_plans(user_id, status)",
+  );
   db.run("CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id)");
 }

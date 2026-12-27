@@ -86,13 +86,19 @@ export function suggestValidPrices(
   for (let d = 1; d <= 10; d++) {
     if (lower === undefined && price - d >= 1) {
       try {
-        if (estimate(price - d, steamRate, publisherRate, rules).exact) lower = price - d;
-      } catch {}
+        if (estimate(price - d, steamRate, publisherRate, rules).exact)
+          lower = price - d;
+      } catch {
+        // A candidate below the wallet minimum cannot be listed.
+      }
     }
     if (higher === undefined) {
       try {
-        if (estimate(price + d, steamRate, publisherRate, rules).exact) higher = price + d;
-      } catch {}
+        if (estimate(price + d, steamRate, publisherRate, rules).exact)
+          higher = price + d;
+      } catch {
+        // Skip candidates outside the supported price range.
+      }
     }
     if (lower !== undefined && higher !== undefined) break;
   }

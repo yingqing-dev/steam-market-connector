@@ -1,6 +1,6 @@
 {
   "name": "steam-market-connector",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.5.0",
@@ -14,15 +14,17 @@
     "cli": "bun src/cli.ts",
     "link": "bun scripts/install-local.ts",
     "admin": "bun scripts/admin.ts",
-    "check": "bunx tsc --noEmit",
+    "check": "bun check --no-script",
+    "lint": "bun lint --no-script --max-warnings=0 src scripts tests",
+    "fmt": "bun fmt --no-script src scripts tests",
+    "fmt:check": "bun fmt --no-script --check src scripts tests",
     "test": "bun test",
-    "build:aot": "bun build --compile src/cli.ts --outfile dist/steam-market"
+    "test:aot": "bun test --aot",
+    "build:aot": "bun compile --trim --compile-autoload-dotenv --compile-autoload-bunfig src/cli.ts --outfile dist/steam-market"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/qrcode": "^1.5.6",
-    "prettier": "^3.10.3",
-    "typescript": "latest"
+    "@types/qrcode": "^1.5.6"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

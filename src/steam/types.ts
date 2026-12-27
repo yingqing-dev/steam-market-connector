@@ -70,7 +70,7 @@ export type Outcome = {
   listingId?: string;
 };
 export type MarketCalls = {
-  account: [{}, { steamId: string }];
+  account: [Record<string, never>, { steamId: string }];
   inventory: [
     { steamId: string; appId: number; contextId: string; start: string },
     InventoryResponse,

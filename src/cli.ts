@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -89,7 +88,14 @@ const POSITIONAL_MAP: Record<string, string> = {
 };
 
 export interface ParsedCli {
-  kind: "help" | "tools" | "call" | "local-fee" | "doctor" | "login-wait" | "batch-list";
+  kind:
+    | "help"
+    | "tools"
+    | "call"
+    | "local-fee"
+    | "doctor"
+    | "login-wait"
+    | "batch-list";
   url: string;
   explicitUrl: boolean;
   local: boolean;
@@ -167,7 +173,8 @@ export function parseCliArgs(
   let url = env.STEAM_CONNECTOR_URL ?? userCfg.url ?? DEFAULT_URL;
   let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL || userCfg.url);
   // Default CLI to direct in-process execution unless a server URL is explicitly configured.
-  let local = env.STEAM_CONNECTOR_LOCAL === "1" || userCfg.local === true || !explicitUrl;
+  let local =
+    env.STEAM_CONNECTOR_LOCAL === "1" || userCfg.local === true || !explicitUrl;
   let proxy = env.STEAM_CONNECTOR_PROXY
     ? validateProxyUrl(env.STEAM_CONNECTOR_PROXY)
     : userCfg.proxy;
@@ -184,7 +191,15 @@ export function parseCliArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help" || arg === "help") {
-      return { kind: "help", url, explicitUrl, local, proxy, sessionKey, args: {} };
+      return {
+        kind: "help",
+        url,
+        explicitUrl,
+        local,
+        proxy,
+        sessionKey,
+        args: {},
+      };
     }
     if (arg === "--local") {
       local = true;
@@ -272,9 +287,14 @@ export function parseCliArgs(
   }
 
   if (command === "login-wait") {
-    const rawTimeout = typeof flags.timeout === "number" ? flags.timeout : Number(flags.timeout ?? 130);
+    const rawTimeout =
+      typeof flags.timeout === "number"
+        ? flags.timeout
+        : Number(flags.timeout ?? 130);
     const timeoutSeconds =
-      Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 300) : 130;
+      Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? Math.min(rawTimeout, 300)
+        : 130;
     return {
       kind: "login-wait",
       url,
@@ -297,15 +317,22 @@ export function parseCliArgs(
       .map((v) => {
         const n = Number(v);
         if (!Number.isSafeInteger(n) || n < 1) {
-          throw new Error(`Invalid price "${v}" in --prices (expected positive integer fen)`);
+          throw new Error(
+            `Invalid price "${v}" in --prices (expected positive integer fen)`,
+          );
         }
         return n;
       });
     if (prices.length === 0) {
-      throw new Error("Usage: steam-market batch-list --market-hash-name <name> --prices 333,336,340 [--delay-ms 1500]");
+      throw new Error(
+        "Usage: steam-market batch-list --market-hash-name <name> --prices 333,336,340 [--delay-ms 1500]",
+      );
     }
     const rawDelay = flags.delayMs === undefined ? 1500 : Number(flags.delayMs);
-    const delayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.min(rawDelay, 30_000) : 1500;
+    const delayMs =
+      Number.isFinite(rawDelay) && rawDelay >= 0
+        ? Math.min(rawDelay, 30_000)
+        : 1500;
     return {
       kind: "batch-list",
       url,
@@ -337,7 +364,8 @@ export function parseCliArgs(
 
   if (command === "call") {
     const toolName = positionals[1];
-    if (!toolName) throw new Error("Usage: steam-market call <tool-name> [json]");
+    if (!toolName)
+      throw new Error("Usage: steam-market call <tool-name> [json]");
     let inlineJson: Record<string, unknown> = {};
     if (positionals[2]) {
       const parsed = JSON.parse(positionals[2]);
@@ -364,21 +392,32 @@ export function parseCliArgs(
 
   const toolName = COMMAND_TO_TOOL[command];
   if (!toolName) {
-    throw new Error(`Unknown command "${command}". Run with --help to see available commands.`);
+    throw new Error(
+      `Unknown command "${command}". Run with --help to see available commands.`,
+    );
   }
 
   const merged: Record<string, unknown> = { ...jsonArgs, ...flags };
   const positionalKey = POSITIONAL_MAP[command];
-  if (positionalKey && positionals[1] !== undefined && merged[positionalKey] === undefined) {
+  if (
+    positionalKey &&
+    positionals[1] !== undefined &&
+    merged[positionalKey] === undefined
+  ) {
     merged[positionalKey] = coerceValue(positionalKey, positionals[1]);
   }
   const planIds =
     command === "reconcile" && positionals.length > 1
       ? positionals.slice(1)
       : undefined;
-  const rawTimeout = typeof merged.timeout === "number" ? merged.timeout : Number(merged.timeout ?? 180);
+  const rawTimeout =
+    typeof merged.timeout === "number"
+      ? merged.timeout
+      : Number(merged.timeout ?? 180);
   const timeoutSeconds =
-    Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 600) : 180;
+    Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.min(rawTimeout, 600)
+      : 180;
   if (wait) delete merged.timeout;
 
   // Stateless fee estimation works completely offline without requiring the server.
@@ -418,7 +457,9 @@ export function saveQrImage(
   content: Array<{ type?: string; data?: string; mimeType?: string }>,
   qrOut: string,
 ): string | undefined {
-  const img = content.find((c) => c.type === "image" && typeof c.data === "string");
+  const img = content.find(
+    (c) => c.type === "image" && typeof c.data === "string",
+  );
   if (!img?.data) return undefined;
   mkdirSync(dirname(qrOut), { recursive: true });
   writeFileSync(qrOut, Buffer.from(img.data, "base64"));
@@ -473,7 +514,10 @@ function cents(v: unknown): string {
 }
 
 export function formatTable(toolName: string, data: unknown): string {
-  const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
+  const obj =
+    data && typeof data === "object"
+      ? (data as Record<string, unknown>)
+      : undefined;
 
   if (toolName === "steam_inventory" && Array.isArray(data)) {
     if (data.length === 0) return "(empty inventory)";
@@ -514,7 +558,11 @@ export function formatTable(toolName: string, data: unknown): string {
   }
 
   if (toolName === "steam_trade_history") {
-    const list = Array.isArray(data) ? data : Array.isArray(obj?.rows) ? obj.rows : [];
+    const list = Array.isArray(data)
+      ? data
+      : Array.isArray(obj?.rows)
+        ? obj.rows
+        : [];
     if (list.length === 0) return "(no history rows)";
     const rows = list.map((item) => {
       const r = (item ?? {}) as Record<string, unknown>;
@@ -537,7 +585,9 @@ export function formatTable(toolName: string, data: unknown): string {
         str(r.id),
         str(r.name),
         str(r.priceFormatted, "-"),
-        typeof r.discountPercent === "number" && r.discountPercent > 0 ? `-${r.discountPercent}%` : "-",
+        typeof r.discountPercent === "number" && r.discountPercent > 0
+          ? `-${r.discountPercent}%`
+          : "-",
       ];
     });
     return renderGrid(["APP_ID", "GAME", "PRICE", "DISCOUNT"], rows);
@@ -568,7 +618,8 @@ export function formatTable(toolName: string, data: unknown): string {
     if (list.length === 0) return "(no trade offer rows)";
     const rows = list.map((item) => {
       const r = (item ?? {}) as Record<string, unknown>;
-      const dir = r.received && r.sent ? "+/-" : r.received ? "+" : r.sent ? "-" : "?";
+      const dir =
+        r.received && r.sent ? "+/-" : r.received ? "+" : r.sent ? "-" : "?";
       return [str(r.date), str(r.time), dir, str(r.partner ?? r.description)];
     });
     return renderGrid(["DATE", "TIME", "DIR", "PARTNER"], rows);
@@ -623,7 +674,7 @@ export async function runDoctor(
       detail: "configured via STEAM_CONNECTOR_TOKEN",
     });
   } else if (parsed.token) {
-    let modeDetail = `loaded from ${tokenFile}`;
+    let modeDetail: string;
     let permOk = true;
     try {
       const mode = statSync(tokenFile).mode & 0o777;
@@ -651,7 +702,10 @@ export async function runDoctor(
   let serverUp = false;
   try {
     const res = await fetchFn(healthUrl, { signal: AbortSignal.timeout(2500) });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await res.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
     serverUp = res.ok;
     checks.push({
       name: "server",
@@ -670,19 +724,34 @@ export async function runDoctor(
 
   // 4. Session status (only when server + token are available)
   if (serverUp && parsed.token) {
-    const client = new Client({ name: "steam-market-connector-doctor", version: VERSION });
+    const client = new Client({
+      name: "steam-market-connector-doctor",
+      version: VERSION,
+    });
     const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
       requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
     });
     try {
       await client.connect(transport);
-      const res = await client.callTool({ name: "steam_session_status", arguments: {} });
+      const res = await client.callTool({
+        name: "steam_session_status",
+        arguments: {},
+      });
       const content = Array.isArray(res.content) ? res.content : [];
-      const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+      const textItem = content.find(
+        (c: { type?: string; text?: string }) => c.type === "text",
+      );
       if (res.isError) {
-        checks.push({ name: "session", ok: false, detail: str(textItem?.text, "tool error") });
+        checks.push({
+          name: "session",
+          ok: false,
+          detail: str(textItem?.text, "tool error"),
+        });
       } else {
-        const status = JSON.parse(textItem?.text ?? "{}") as Record<string, unknown>;
+        const status = JSON.parse(textItem?.text ?? "{}") as Record<
+          string,
+          unknown
+        >;
         const sess = (status.session ?? {}) as Record<string, unknown>;
         const attached = Boolean(sess.attached ?? sess.authenticated);
         checks.push({
@@ -705,7 +774,9 @@ export async function runDoctor(
   }
 
   // 5. Direct / proxied network check to Steam Community Market
-  const proxyInfo = parsed.proxy ? `via ${redactProxy(parsed.proxy)}` : "direct (no proxy)";
+  const proxyInfo = parsed.proxy
+    ? `via ${redactProxy(parsed.proxy)}`
+    : "direct (no proxy)";
   checks.push({
     name: "proxy",
     ok: true,
@@ -838,14 +909,19 @@ export async function runCli(
 
   if (
     parsed.kind === "call" &&
-    (parsed.toolName === "steam_prepare_listing" || parsed.toolName === "steam_prepare_update") &&
+    (parsed.toolName === "steam_prepare_listing" ||
+      parsed.toolName === "steam_prepare_update") &&
     typeof parsed.args.buyerPaysCents === "number"
   ) {
     const check = suggestValidPrices(parsed.args.buyerPaysCents);
     if (!check.exact) {
       const hints = [
-        check.lower ? `¥${(check.lower / 100).toFixed(2)} (${check.lower})` : undefined,
-        check.higher ? `¥${(check.higher / 100).toFixed(2)} (${check.higher})` : undefined,
+        check.lower
+          ? `¥${(check.lower / 100).toFixed(2)} (${check.lower})`
+          : undefined,
+        check.higher
+          ? `¥${(check.higher / 100).toFixed(2)} (${check.higher})`
+          : undefined,
       ]
         .filter(Boolean)
         .join(" or ");
@@ -861,12 +937,16 @@ export async function runCli(
     for (const c of parsed.prices) {
       const check = suggestValidPrices(c);
       if (!check.exact) {
-        const hints = [check.lower, check.higher].filter((v) => v !== undefined).join("/");
+        const hints = [check.lower, check.higher]
+          .filter((v) => v !== undefined)
+          .join("/");
         invalid.push(`${c} (try ${hints})`);
       }
     }
     if (invalid.length > 0) {
-      err(`Unreachable Steam price(s) (zero network call sent): ${invalid.join(", ")}`);
+      err(
+        `Unreachable Steam price(s) (zero network call sent): ${invalid.join(", ")}`,
+      );
       return 1;
     }
   }
@@ -883,17 +963,27 @@ export async function runCli(
     const pub = new PublicSteamClient(io.fetch);
     try {
       if (parsed.toolName === "steam_game_price") {
-        const q = typeof parsed.args.search === "string" ? parsed.args.search : "";
+        const q =
+          typeof parsed.args.search === "string" ? parsed.args.search : "";
         if (!q.trim()) {
-          err("Usage: steam-market game-price <search-term> [--cc CN] [--limit 10] [--table]");
+          err(
+            "Usage: steam-market game-price <search-term> [--cc CN] [--limit 10] [--table]",
+          );
           return 1;
         }
         const rows = await pub.searchGames(q, {
           cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
-          limit: typeof parsed.args.limit === "number" ? parsed.args.limit : undefined,
+          limit:
+            typeof parsed.args.limit === "number"
+              ? parsed.args.limit
+              : undefined,
         });
         const data = { rows };
-        out(parsed.table ? formatTable("steam_game_price", data) : JSON.stringify(data, null, 2));
+        out(
+          parsed.table
+            ? formatTable("steam_game_price", data)
+            : JSON.stringify(data, null, 2),
+        );
         return 0;
       }
       if (parsed.toolName === "steam_game_details") {
@@ -909,13 +999,18 @@ export async function runCli(
         return 0;
       }
       if (parsed.toolName === "steam_featured") {
-        const category = parsed.args.category === "top_sellers" ? "top_sellers" : "specials";
+        const category =
+          parsed.args.category === "top_sellers" ? "top_sellers" : "specials";
         const rows = await pub.getFeatured({
           cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
           category,
         });
         const data = { category, rows };
-        out(parsed.table ? formatTable("steam_featured", data) : JSON.stringify(data, null, 2));
+        out(
+          parsed.table
+            ? formatTable("steam_featured", data)
+            : JSON.stringify(data, null, 2),
+        );
         return 0;
       }
       const aid = Number(parsed.args.appId);
@@ -926,24 +1021,46 @@ export async function runCli(
       out(JSON.stringify(await pub.getPlayerCount(aid), null, 2));
       return 0;
     } catch (e) {
-      err(formatNetworkError(e, { url: parsed.url, proxy: parsed.proxy, local: true }));
+      err(
+        formatNetworkError(e, {
+          url: parsed.url,
+          proxy: parsed.proxy,
+          local: true,
+        }),
+      );
       return 1;
     }
   }
 
   if (parsed.kind === "local-fee") {
     const centsVal = parsed.args.buyerPaysCents;
-    if (typeof centsVal !== "number" || !Number.isSafeInteger(centsVal) || centsVal < 1) {
-      err("Usage: steam-market fee <positive-integer-cents> [--steam-rate N] [--publisher-rate N]");
+    if (
+      typeof centsVal !== "number" ||
+      !Number.isSafeInteger(centsVal) ||
+      centsVal < 1
+    ) {
+      err(
+        "Usage: steam-market fee <positive-integer-cents> [--steam-rate N] [--publisher-rate N]",
+      );
       return 1;
     }
     const result = estimate(
       centsVal,
-      typeof parsed.args.steamRate === "number" ? parsed.args.steamRate : undefined,
-      typeof parsed.args.publisherRate === "number" ? parsed.args.publisherRate : undefined,
+      typeof parsed.args.steamRate === "number"
+        ? parsed.args.steamRate
+        : undefined,
+      typeof parsed.args.publisherRate === "number"
+        ? parsed.args.publisherRate
+        : undefined,
       {
-        minimum: typeof parsed.args.minimum === "number" ? parsed.args.minimum : undefined,
-        increment: typeof parsed.args.increment === "number" ? parsed.args.increment : undefined,
+        minimum:
+          typeof parsed.args.minimum === "number"
+            ? parsed.args.minimum
+            : undefined,
+        increment:
+          typeof parsed.args.increment === "number"
+            ? parsed.args.increment
+            : undefined,
       },
     );
     out(JSON.stringify(result, null, 2));
@@ -957,13 +1074,17 @@ export async function runCli(
     return 1;
   }
 
-  const client = new Client({ name: "steam-market-connector-cli", version: VERSION });
+  const client = new Client({
+    name: "steam-market-connector-cli",
+    version: VERSION,
+  });
   let localApp: App | undefined;
   let localServer: ReturnType<typeof buildServer> | undefined;
 
   try {
     if (parsed.local) {
-      const baseEnv = io.env ?? (process.env as Record<string, string | undefined>);
+      const baseEnv =
+        io.env ?? (process.env as Record<string, string | undefined>);
       const effectiveEnv = parsed.sessionKey
         ? { ...baseEnv, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
         : baseEnv;
@@ -976,8 +1097,12 @@ export async function runCli(
       }
       await localApp.sessions.restorePersisted({ preservePending: true });
       localServer = buildServer(localApp, auth);
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-      await Promise.all([localServer.connect(serverTransport), client.connect(clientTransport)]);
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await Promise.all([
+        localServer.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
     } else {
       const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
         requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
@@ -988,9 +1113,14 @@ export async function runCli(
       const deadline = Date.now() + (parsed.timeoutSeconds ?? 130) * 1000;
       let lastQrUrl: string | undefined;
       while (Date.now() < deadline) {
-        const res = await client.callTool({ name: "steam_login_status", arguments: {} });
+        const res = await client.callTool({
+          name: "steam_login_status",
+          arguments: {},
+        });
         const content = Array.isArray(res.content) ? res.content : [];
-        const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+        const textItem = content.find(
+          (c: { type?: string; text?: string }) => c.type === "text",
+        );
         const data = JSON.parse(textItem?.text ?? "{}") as {
           login?: { status?: string; qrUrl?: string; error?: string };
         };
@@ -1043,18 +1173,24 @@ export async function runCli(
         arguments: { marketHashName },
       });
       const invContent = Array.isArray(invRes.content) ? invRes.content : [];
-      const invText = invContent.find((c: { type?: string; text?: string }) => c.type === "text");
+      const invText = invContent.find(
+        (c: { type?: string; text?: string }) => c.type === "text",
+      );
       if (invRes.isError) {
         err(invText?.text ?? "Failed to read inventory");
         return 1;
       }
-      const items = (JSON.parse(invText?.text ?? "[]") as Array<{
-        assetid?: string;
-        assetId?: string;
-        marketable?: number | boolean;
-      }>).filter((x) => x.marketable === 1 || x.marketable === true);
+      const items = (
+        JSON.parse(invText?.text ?? "[]") as Array<{
+          assetid?: string;
+          assetId?: string;
+          marketable?: number | boolean;
+        }>
+      ).filter((x) => x.marketable === 1 || x.marketable === true);
       if (items.length < parsed.prices.length) {
-        err(`Not enough marketable "${marketHashName}": need ${parsed.prices.length}, have ${items.length}.`);
+        err(
+          `Not enough marketable "${marketHashName}": need ${parsed.prices.length}, have ${items.length}.`,
+        );
         return 1;
       }
       const results: Array<Record<string, unknown>> = [];
@@ -1066,9 +1202,16 @@ export async function runCli(
           arguments: { assetId, buyerPaysCents },
         });
         const prepContent = Array.isArray(prep.content) ? prep.content : [];
-        const prepText = prepContent.find((c: { type?: string; text?: string }) => c.type === "text");
+        const prepText = prepContent.find(
+          (c: { type?: string; text?: string }) => c.type === "text",
+        );
         if (prep.isError) {
-          results.push({ assetId, buyerPaysCents, status: "prepare_failed", error: prepText?.text });
+          results.push({
+            assetId,
+            buyerPaysCents,
+            status: "prepare_failed",
+            error: prepText?.text,
+          });
           break;
         }
         const plan = JSON.parse(prepText?.text ?? "{}") as { id: string };
@@ -1077,7 +1220,9 @@ export async function runCli(
           arguments: { planId: plan.id },
         });
         const execContent = Array.isArray(exec.content) ? exec.content : [];
-        const execText = execContent.find((c: { type?: string; text?: string }) => c.type === "text");
+        const execText = execContent.find(
+          (c: { type?: string; text?: string }) => c.type === "text",
+        );
         const execData = JSON.parse(execText?.text ?? "{}") as {
           status?: string;
           items?: Array<{ listingId?: string; message?: string }>;
@@ -1095,28 +1240,58 @@ export async function runCli(
         }
       }
       out(JSON.stringify({ count: results.length, results }, null, 2));
-      return results.every((r) => r.status === "awaiting_guard" || r.status === "accepted" || r.status === "verified") ? 0 : 1;
+      return results.every(
+        (r) =>
+          r.status === "awaiting_guard" ||
+          r.status === "accepted" ||
+          r.status === "verified",
+      )
+        ? 0
+        : 1;
     }
 
-    if (parsed.toolName === "steam_reconcile" && (parsed.wait || (parsed.planIds && parsed.planIds.length > 1))) {
-      const ids = parsed.planIds?.length ? parsed.planIds : [String(parsed.args.planId)];
+    if (
+      parsed.toolName === "steam_reconcile" &&
+      (parsed.wait || (parsed.planIds && parsed.planIds.length > 1))
+    ) {
+      const ids = parsed.planIds?.length
+        ? parsed.planIds
+        : [String(parsed.args.planId)];
       const pending = new Set(ids);
       const finalResults = new Map<string, Record<string, unknown>>();
       const deadline = Date.now() + (parsed.timeoutSeconds ?? 180) * 1000;
       do {
         for (const planId of [...pending]) {
-          const res = await client.callTool({ name: "steam_reconcile", arguments: { planId } });
+          const res = await client.callTool({
+            name: "steam_reconcile",
+            arguments: { planId },
+          });
           const content = Array.isArray(res.content) ? res.content : [];
-          const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+          const textItem = content.find(
+            (c: { type?: string; text?: string }) => c.type === "text",
+          );
           if (res.isError) {
-            finalResults.set(planId, { id: planId, status: "error", message: textItem?.text });
+            finalResults.set(planId, {
+              id: planId,
+              status: "error",
+              message: textItem?.text,
+            });
             pending.delete(planId);
             continue;
           }
-          const data = JSON.parse(textItem?.text ?? "{}") as Record<string, unknown>;
+          const data = JSON.parse(textItem?.text ?? "{}") as Record<
+            string,
+            unknown
+          >;
           const status = typeof data.status === "string" ? data.status : "";
           finalResults.set(planId, data);
-          if (!parsed.wait || (status && status !== "awaiting_guard" && status !== "checking" && status !== "sending")) {
+          if (
+            !parsed.wait ||
+            (status &&
+              status !== "awaiting_guard" &&
+              status !== "checking" &&
+              status !== "sending")
+          ) {
             pending.delete(planId);
           }
         }
@@ -1124,7 +1299,9 @@ export async function runCli(
         await Bun.sleep(4000);
       } while (Date.now() < deadline);
 
-      const list = ids.map((id) => finalResults.get(id) ?? { id, status: "unknown" });
+      const list = ids.map(
+        (id) => finalResults.get(id) ?? { id, status: "unknown" },
+      );
       out(
         parsed.table
           ? formatTable("steam_plan_status", list.length === 1 ? list[0] : list)
@@ -1142,7 +1319,9 @@ export async function runCli(
       arguments: parsed.args,
     });
     const content = Array.isArray(result.content) ? result.content : [];
-    const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+    const textItem = content.find(
+      (c: { type?: string; text?: string }) => c.type === "text",
+    );
     if (result.isError) {
       err(textItem?.text ?? JSON.stringify(result, null, 2));
       return 1;
@@ -1176,10 +1355,17 @@ export async function runCli(
           const deadline = Date.now() + (parsed.timeoutSeconds ?? 130) * 1000;
           while (Date.now() < deadline) {
             await Bun.sleep(2000);
-            const res = await client.callTool({ name: "steam_login_status", arguments: {} });
+            const res = await client.callTool({
+              name: "steam_login_status",
+              arguments: {},
+            });
             const c = Array.isArray(res.content) ? res.content : [];
-            const ti = c.find((x: { type?: string; text?: string }) => x.type === "text");
-            const st = JSON.parse(ti?.text ?? "{}") as { login?: { status?: string } };
+            const ti = c.find(
+              (x: { type?: string; text?: string }) => x.type === "text",
+            );
+            const st = JSON.parse(ti?.text ?? "{}") as {
+              login?: { status?: string };
+            };
             const s = st.login?.status;
             if (s === "authenticated") {
               out(JSON.stringify(st, null, 2));
@@ -1201,7 +1387,13 @@ export async function runCli(
     out(JSON.stringify(savedQr ? { qrImagePath: savedQr } : result, null, 2));
     return 0;
   } catch (e) {
-    err(formatNetworkError(e, { url: parsed.url, proxy: parsed.proxy, local: parsed.local }));
+    err(
+      formatNetworkError(e, {
+        url: parsed.url,
+        proxy: parsed.proxy,
+        local: parsed.local,
+      }),
+    );
     return 1;
   } finally {
     await client.close().catch(() => {});

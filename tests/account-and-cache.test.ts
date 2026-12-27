@@ -20,7 +20,9 @@ test("parseWalletBalance parses modern SPA label and classic g_rgWalletInfo", ()
     source: "market_page",
   });
 
-  expect(() => parseWalletBalance("<html>no wallet here</html>")).toThrow("wallet balance");
+  expect(() => parseWalletBalance("<html>no wallet here</html>")).toThrow(
+    "wallet balance",
+  );
 });
 
 test("parseTradeOffers extracts partner, date, direction, and filters by search", () => {
@@ -40,7 +42,11 @@ test("parseTradeOffers extracts partner, date, direction, and filters by search"
   `;
   const all = parseTradeOffers(html);
   expect(all.length).toBe(2);
-  expect(all[0]).toMatchObject({ partner: "Alice", received: true, sent: false });
+  expect(all[0]).toMatchObject({
+    partner: "Alice",
+    received: true,
+    sent: false,
+  });
   expect(all[1]).toMatchObject({ partner: "Bob", received: false, sent: true });
 
   const filtered = parseTradeOffers(html, { search: "Fracture Case" });
@@ -64,7 +70,9 @@ test("MarketCache caches values, respects TTL, and supports fresh bypass", async
   expect(calls).toBe(1);
 
   // Bypass cache with fresh=true
-  const bypassed = await cache.getOrFetch("k1", 60_000, fetcher, { fresh: true });
+  const bypassed = await cache.getOrFetch("k1", 60_000, fetcher, {
+    fresh: true,
+  });
   expect(bypassed.cached).toBe(false);
   expect(bypassed.value).toEqual({ n: 2 });
 

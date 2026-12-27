@@ -5,7 +5,11 @@ import { parseAccountHistory, searchStoreGames } from "../src/steam/store";
 
 test("suggestValidPrices catches Steam rounding gaps and suggests nearest valid totals", () => {
   expect(suggestValidPrices(333)).toEqual({ exact: true });
-  expect(suggestValidPrices(332)).toEqual({ exact: false, lower: 331, higher: 333 });
+  expect(suggestValidPrices(332)).toEqual({
+    exact: false,
+    lower: 331,
+    higher: 333,
+  });
 });
 
 test("searchStoreGames parses Steam storesearch JSON response", async () => {
@@ -13,8 +17,16 @@ test("searchStoreGames parses Steam storesearch JSON response", async () => {
     new Response(
       JSON.stringify({
         items: [
-          { id: 413150, name: "Stardew Valley", price: { currency: "CNY", final: 4800 } },
-          { id: 730, name: "Counter-Strike 2", price: { currency: "CNY", final: 0 } },
+          {
+            id: 413150,
+            name: "Stardew Valley",
+            price: { currency: "CNY", final: 4800 },
+          },
+          {
+            id: 730,
+            name: "Counter-Strike 2",
+            price: { currency: "CNY", final: 0 },
+          },
         ],
       }),
       { status: 200 },
@@ -66,7 +78,13 @@ test("batch-list and prepare-listing reject unreachable prices locally with zero
   const out: string[] = [];
   const err: string[] = [];
   const code = await runCli(
-    ["batch-list", "--market-hash-name", "Fracture Case", "--prices", "332,336"],
+    [
+      "batch-list",
+      "--market-hash-name",
+      "Fracture Case",
+      "--prices",
+      "332,336",
+    ],
     {
       env: {},
       stdout: (s) => out.push(s),

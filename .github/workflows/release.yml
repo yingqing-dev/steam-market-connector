@@ -2,6 +2,16 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      aot_mode:
+        description: "Native AOT builds (none = standard packaging, macos = Mac only, all = every platform)"
+        type: choice
+        required: true
+        default: none
+        options:
+          - none
+          - macos
+          - all
   push:
     tags:
       - "v*"
@@ -12,10 +22,21 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.build_mode.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
+      - name: Select CLI build mode
+        id: build_mode
+        env:
+          MODE: ${{ inputs.aot_mode || vars.AOT_MODE || 'none' }}
+        run: |
+          case "$MODE" in
+            none|macos|all) echo "mode=$MODE" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::AOT_MODE must be none, macos or all"; exit 1 ;;
+          esac
       - name: Verify tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           PKG_VERSION="$(node -p "require('./package.json').version")"
@@ -27,7 +48,7 @@ jobs:
 
   binaries:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.aot && matrix.native_runner || 'ubuntu-latest' }}
     permissions:
       contents: write
     strategy:
@@ -35,33 +56,65 @@ jobs:
         include:
           - target: bun-darwin-arm64
             name: steam-market-darwin-arm64
+            native_runner: macos-15
+            aot: ${{ needs.verify.outputs.mode != 'none' }}
           - target: bun-windows-x64
             name: steam-market-windows-x64.exe
+            native_runner: windows-2025
+            aot: ${{ needs.verify.outputs.mode == 'all' }}
           - target: bun-linux-x64
             name: steam-market-linux-x64
+            native_runner: ubuntu-latest
+            aot: ${{ needs.verify.outputs.mode == 'all' }}
           - target: bun-linux-arm64
             name: steam-market-linux-arm64
+            native_runner: ubuntu-24.04-arm
+            aot: ${{ needs.verify.outputs.mode == 'all' }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Cross-compile (${{ matrix.target }})
+      - name: Standard build (${{ matrix.target }})
+        if: ${{ !matrix.aot }}
         run: |
           mkdir -p dist
           bun build --compile --target=${{ matrix.target }} src/cli.ts --outfile dist/${{ matrix.name }}
+      - name: Native AOT build and offline smoke test (${{ matrix.target }})
+        if: matrix.aot
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          NAME: ${{ matrix.name }}
+        run: |
+          actual=$(bun -p '"bun-" + process.platform + "-" + process.arch')
+          test "$actual" = "$TARGET"
+          bun run build:aot
+          binary=dist/steam-market
+          if [[ -f "$binary.exe" ]]; then binary="$binary.exe"; fi
+          mv "$binary" "dist/$NAME"
+          "dist/$NAME" fee 555 | bun -e 'const fee = await Bun.stdin.json(); if (fee.sellerReceivesCents !== 483) process.exit(1)'
+      - name: Generate SHA-256
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
           cd dist
-          sha256sum ${{ matrix.name }} > ${{ matrix.name }}.sha256
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$NAME" > "$NAME.sha256"
+          else
+            shasum -a 256 "$NAME" > "$NAME.sha256"
+          fi
       - name: Upload artifact (manual run)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.name }}*
           if-no-files-found: error
       - name: Upload to GitHub Release (tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/${{ matrix.name }}*
@@ -77,7 +130,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -88,12 +141,12 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -101,7 +154,7 @@ jobs:
 
   cleanup:
     needs: [binaries, docker]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write

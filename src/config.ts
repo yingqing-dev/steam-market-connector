@@ -11,7 +11,12 @@ export type Config = {
   sessionKey?: string;
 };
 
-export function loadConfig(env: Record<string, string | undefined> = Bun.env as Record<string, string | undefined>): Config {
+export function loadConfig(
+  env: Record<string, string | undefined> = Bun.env as Record<
+    string,
+    string | undefined
+  >,
+): Config {
   const port = Number(env.STEAM_MCP_PORT ?? 8787);
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535)
     throw new Error("Invalid STEAM_MCP_PORT");

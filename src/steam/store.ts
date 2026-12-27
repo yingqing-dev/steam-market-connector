@@ -23,16 +23,26 @@ export async function searchStoreGames(
 }
 
 function stripTags(s: string): string {
-  return s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  return s
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-export function parseAccountHistory(html: string, limit = 25): AccountHistoryRow[] {
+export function parseAccountHistory(
+  html: string,
+  limit = 25,
+): AccountHistoryRow[] {
   const rows: AccountHistoryRow[] = [];
-  const matches = html.matchAll(/<tr[^>]*class="[^"]*wallet_table_row[^"]*"[^>]*>([\s\S]*?)<\/tr>/gi);
+  const matches = html.matchAll(
+    /<tr[^>]*class="[^"]*wallet_table_row[^"]*"[^>]*>([\s\S]*?)<\/tr>/gi,
+  );
   for (const m of matches) {
     const tr = m[1]!;
     const cell = (cls: string) => {
-      const cm = tr.match(new RegExp(`class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)<\\/td>`, "i"));
+      const cm = tr.match(
+        new RegExp(`class="[^"]*${cls}[^"]*"[^>]*>([\\s\\S]*?)<\\/td>`, "i"),
+      );
       return stripTags(cm?.[1] ?? "");
     };
     rows.push({

@@ -36,7 +36,9 @@ Multi-user HTTP:
 } else {
   const { restored, dropped } = await app.sessions.restorePersisted();
   if (restored || dropped) {
-    console.log(`steam-market-connector restored ${restored} persisted session(s), dropped ${dropped}`);
+    console.log(
+      `steam-market-connector restored ${restored} persisted session(s), dropped ${dropped}`,
+    );
   }
   const server = startHttpServer(app);
   console.log(

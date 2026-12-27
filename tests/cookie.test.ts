@@ -11,7 +11,9 @@ const login = id + "%7C%7Cfixture-secret";
 const both = "steamLoginSecure=" + login + "; sessionid=fixture-csrf";
 
 test("only the Steam Community session cookies are retained", () => {
-  expect(parseCommunitySession("Cookie: other=a; " + both + "; foo=bar")).toEqual({
+  expect(
+    parseCommunitySession("Cookie: other=a; " + both + "; foo=bar"),
+  ).toEqual({
     steamId: id,
     cookie: both,
   });
@@ -19,7 +21,12 @@ test("only the Steam Community session cookies are retained", () => {
     steamId: id,
     cookie: "steamLoginSecure=" + login,
   });
-  for (const bad of ["", "sessionid=x", both + ";sessionid=extra", both + "\r\nX: injected"])
+  for (const bad of [
+    "",
+    "sessionid=x",
+    both + ";sessionid=extra",
+    both + "\r\nX: injected",
+  ])
     expect(() => parseCommunitySession(bad)).toThrow();
 });
 
@@ -28,7 +35,9 @@ test("a steamLoginSecure-only session can complete sessionid server-side", async
   const http = (async (url: string, init: RequestInit) => {
     calls++;
     expect(url).toBe("https://steamcommunity.com/");
-    expect(new Headers(init.headers).get("cookie")).toBe("steamLoginSecure=" + login);
+    expect(new Headers(init.headers).get("cookie")).toBe(
+      "steamLoginSecure=" + login,
+    );
     return new Response("ok", {
       status: 200,
       headers: { "set-cookie": "sessionid=fresh-csrf; Path=/" },
@@ -46,18 +55,21 @@ test("an existing sessionid does not trigger a request", async () => {
   const http = (async () => {
     throw Error("should not be called");
   }) as unknown as typeof fetch;
-  const identity = await completeSessionId(
-    { steamId: id, cookie: both },
-    http,
-  );
+  const identity = await completeSessionId({ steamId: id, cookie: both }, http);
   expect(identity.cookie).toBe(both);
 });
 
 test("Steam not issuing sessionid is an error", async () => {
   const http = (async () =>
-    new Response("", { status: 302, headers: { location: "/login" } })) as unknown as typeof fetch;
+    new Response("", {
+      status: 302,
+      headers: { location: "/login" },
+    })) as unknown as typeof fetch;
   await expect(
-    completeSessionId({ steamId: id, cookie: "steamLoginSecure=" + login }, http),
+    completeSessionId(
+      { steamId: id, cookie: "steamLoginSecure=" + login },
+      http,
+    ),
   ).rejects.toThrow("community session");
 });
 
@@ -68,6 +80,8 @@ test("storeIdentity extracts only matching store.steampowered.com cookies", () =
     `steamLoginSecure=${id}%7C%7Cstore; Domain=.store.steampowered.com; Path=/`,
     `sessionid=store-sid; Domain=.store.steampowered.com; Path=/`,
   ];
-  expect(storeIdentity(id, cookies)).toBe(`steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid`);
+  expect(storeIdentity(id, cookies)).toBe(
+    `steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid`,
+  );
   expect(storeIdentity("76561199000000000", cookies)).toBeUndefined();
 });

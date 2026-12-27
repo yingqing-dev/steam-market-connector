@@ -16,9 +16,9 @@ import type { Config } from "../src/config";
 import { startHttpServer } from "../src/mcp/http";
 
 test("defaultTokenPath honors XDG_CONFIG_HOME and falls back to HOME/.config", () => {
-  expect(defaultTokenPath({ XDG_CONFIG_HOME: "/custom/cfg", HOME: "/home/u" })).toBe(
-    "/custom/cfg/steam-market-connector/token",
-  );
+  expect(
+    defaultTokenPath({ XDG_CONFIG_HOME: "/custom/cfg", HOME: "/home/u" }),
+  ).toBe("/custom/cfg/steam-market-connector/token");
   expect(defaultTokenPath({ HOME: "/home/u" })).toBe(
     "/home/u/.config/steam-market-connector/token",
   );
@@ -30,9 +30,12 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   expect(fee.toolName).toBe("steam_fee_calculate");
   expect(fee.args).toEqual({ buyerPaysCents: 555 });
 
-  const remoteFee = parseCliArgs(["fee", "555", "--url", "http://127.0.0.1:9999/mcp"], {
-    STEAM_CONNECTOR_TOKEN: "tok",
-  });
+  const remoteFee = parseCliArgs(
+    ["fee", "555", "--url", "http://127.0.0.1:9999/mcp"],
+    {
+      STEAM_CONNECTOR_TOKEN: "tok",
+    },
+  );
   expect(remoteFee.kind).toBe("call");
   expect(remoteFee.token).toBe("tok");
 
@@ -40,13 +43,19 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   expect(doc.kind).toBe("doctor");
   expect(doc.table).toBe(true);
 
-  const rec = parseCliArgs(["reconcile", "plan-123", "--wait", "--timeout", "90"], {});
+  const rec = parseCliArgs(
+    ["reconcile", "plan-123", "--wait", "--timeout", "90"],
+    {},
+  );
   expect(rec.toolName).toBe("steam_reconcile");
   expect(rec.wait).toBe(true);
   expect(rec.timeoutSeconds).toBe(90);
   expect(rec.args).toEqual({ planId: "plan-123" });
 
-  const login = parseCliArgs(["login-start", "--qr-out", "/tmp/qr.png", "--qr-ascii"], {});
+  const login = parseCliArgs(
+    ["login-start", "--qr-out", "/tmp/qr.png", "--qr-ascii"],
+    {},
+  );
   expect(login.toolName).toBe("steam_login_start");
   expect(login.qrOut).toBe("/tmp/qr.png");
   expect(login.qrAscii).toBe(true);
@@ -73,9 +82,12 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
     assetIds: ["11", "22"],
   });
 
-  const raw = parseCliArgs(["call", "steam_fee_calculate", '{"buyerPaysCents":100}'], {
-    STEAM_CONNECTOR_TOKEN: "tok",
-  });
+  const raw = parseCliArgs(
+    ["call", "steam_fee_calculate", '{"buyerPaysCents":100}'],
+    {
+      STEAM_CONNECTOR_TOKEN: "tok",
+    },
+  );
   expect(raw.toolName).toBe("steam_fee_calculate");
   expect(raw.args).toEqual({ buyerPaysCents: 100 });
 });
@@ -90,7 +102,10 @@ test("fee runs completely offline without server or token", async () => {
   });
   expect(code).toBe(0);
   expect(err).toEqual([]);
-  expect(JSON.parse(out.join("\n"))).toMatchObject({ sellerReceivesCents: 483, exact: true });
+  expect(JSON.parse(out.join("\n"))).toMatchObject({
+    sellerReceivesCents: 483,
+    exact: true,
+  });
 });
 
 test("saveQrImage writes base64 PNG and renderQrAscii produces terminal QR", async () => {
@@ -98,7 +113,10 @@ test("saveQrImage writes base64 PNG and renderQrAscii produces terminal QR", asy
   const target = join(dir, "login.png");
   try {
     const payload = Buffer.from("fake-png-bytes").toString("base64");
-    const saved = saveQrImage([{ type: "image", mimeType: "image/png", data: payload }], target);
+    const saved = saveQrImage(
+      [{ type: "image", mimeType: "image/png", data: payload }],
+      target,
+    );
     expect(saved).toBe(target);
     expect(readFileSync(target).toString("utf8")).toBe("fake-png-bytes");
 
@@ -127,7 +145,14 @@ test("formatTable renders readable tables for inventory, listings, trades, and p
   expect(listings).toContain("¥1.85");
 
   const trades = formatTable("steam_trade_history", {
-    rows: [{ event: "sold", date: "2026-12-27", name: "Recoil Case", amountCents: 158 }],
+    rows: [
+      {
+        event: "sold",
+        date: "2026-12-27",
+        name: "Recoil Case",
+        amountCents: 158,
+      },
+    ],
   });
   expect(trades).toContain("sold");
   expect(trades).toContain("¥1.58");
@@ -157,14 +182,21 @@ test("doctor reports healthy checks against a live test server", async () => {
 
   try {
     const parsed = parseCliArgs(["doctor", "--url", url, "--token", token], {});
-    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const mockFetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
       if (String(input).includes("steamcommunity.com")) {
         return new Response(null, { status: 200 });
       }
       return fetch(input, init);
     }) as typeof fetch;
 
-    const report = await runDoctor(parsed, { STEAM_CONNECTOR_TOKEN: token }, mockFetch);
+    const report = await runDoctor(
+      parsed,
+      { STEAM_CONNECTOR_TOKEN: token },
+      mockFetch,
+    );
     const byName = Object.fromEntries(report.checks.map((c) => [c.name, c]));
     expect(byName.bun?.ok).toBe(true);
     expect(byName.token?.ok).toBe(true);
@@ -188,7 +220,9 @@ test("CLI --local runs in-process without HTTP server using shared auth and scop
       dbPath,
     });
     const reader = app.users.createUser({ name: "reader" });
-    const readerToken = app.users.createToken(reader.id, { scopes: "read" }).token;
+    const readerToken = app.users.createToken(reader.id, {
+      scopes: "read",
+    }).token;
     app.db.close();
 
     const out: string[] = [];
@@ -206,7 +240,16 @@ test("CLI --local runs in-process without HTTP server using shared auth and scop
     out.length = 0;
     err.length = 0;
     const denied = await runCli(
-      ["--local", "--token", readerToken, "prepare-listing", "--asset-id", "1", "--buyer-pays-cents", "555"],
+      [
+        "--local",
+        "--token",
+        readerToken,
+        "prepare-listing",
+        "--asset-id",
+        "1",
+        "--buyer-pays-cents",
+        "555",
+      ],
       {
         env: { STEAM_MCP_DB: dbPath },
         stdout: (s) => out.push(s),
@@ -256,7 +299,10 @@ test("CLI runs against the live shared MCP HTTP server", async () => {
       stderr: (s) => err.push(s),
     });
     expect(code2).toBe(0);
-    expect(JSON.parse(out.join("\n"))).toMatchObject({ sellerReceivesCents: 483, exact: true });
+    expect(JSON.parse(out.join("\n"))).toMatchObject({
+      sellerReceivesCents: 483,
+      exact: true,
+    });
   } finally {
     await server.stop(true);
   }

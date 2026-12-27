@@ -9,7 +9,9 @@ import { startHttpServer } from "../src/mcp/http";
 import { VERSION } from "../src/version";
 
 test("version is consistent across package.json, config, README, and live MCP server", async () => {
-  const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+  const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
+    version: string;
+  };
   expect(VERSION).toBe(pkg.version);
   expect(loadConfig({}).version).toBe(pkg.version);
 
@@ -29,16 +31,21 @@ test("version is consistent across package.json, config, README, and live MCP se
   const server = startHttpServer(app);
   const port = server.port!;
   const client = new Client({ name: "consistency-test", version: VERSION });
-  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
-  });
+  const transport = new StreamableHTTPClientTransport(
+    new URL(`http://127.0.0.1:${port}/mcp`),
+    {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    },
+  );
 
   try {
     await client.connect(transport);
     expect(client.getServerVersion()?.version).toBe(pkg.version);
 
     // Every MCP tool registered on the server must have a CLI shortcut, and vice versa.
-    const registered = new Set((await client.listTools()).tools.map((t) => t.name));
+    const registered = new Set(
+      (await client.listTools()).tools.map((t) => t.name),
+    );
     const mapped = new Set(Object.values(COMMAND_TO_TOOL));
     expect([...mapped].filter((name) => !registered.has(name))).toEqual([]);
     expect([...registered].filter((name) => !mapped.has(name))).toEqual([]);

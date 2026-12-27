@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { DirectMarket } from "../src/steam/direct";
 import { communityIdentity } from "../src/steam/login";
 import {
@@ -70,11 +70,49 @@ test("isolate only the issued Steam Community cookies and matching account", () 
     ]),
   ).toThrow();
 });
-test("account mismatch clears all privileges", async () => {
-  const market = new DirectMarket((async () =>
-    doc("0")) as unknown as typeof fetch);
+test("each market login reuses only its own pool and closes it on logout or replacement", async () => {
+  const pools: Bun.FetchSession[] = [];
+  const http = (async (_url: string, init: BunFetchRequestInit) => {
+    if (!init.session) throw new Error("missing pool");
+    pools.push(init.session);
+    return doc();
+  }) as unknown as typeof fetch;
+  const first = new DirectMarket(http);
+  const second = new DirectMarket(http);
+  await first.signIn(session);
+  await first.call("account", {});
+  await second.signIn(session);
+  expect(pools[0]).toBeInstanceOf(Bun.FetchSession);
+  expect(pools[1]).toBe(pools[0]);
+  expect(pools[2]).not.toBe(pools[0]);
+  const replaced = spyOn(pools[0]!, "close");
+  const loggedOut = spyOn(pools[2]!, "close");
+  await first.signIn(session);
+  expect(replaced).toHaveBeenCalledTimes(1);
+  expect(pools[3]).not.toBe(pools[0]);
+  expect(loggedOut).not.toHaveBeenCalled();
+  second.logout();
+  second.logout();
+  expect(loggedOut).toHaveBeenCalledTimes(1);
+  first.logout();
+});
+test("account mismatch clears all privileges and closes the unverified pool", async () => {
+  let closed = false;
+  const market = new DirectMarket((async (
+    _url: string,
+    init: BunFetchRequestInit,
+  ) => {
+    const pool = init.session!;
+    const close = pool.close.bind(pool);
+    spyOn(pool, "close").mockImplementation(() => {
+      closed = true;
+      close();
+    });
+    return doc("0");
+  }) as unknown as typeof fetch);
   await expect(market.signIn(session)).rejects.toThrow();
   expect(market.connected).toBe(false);
+  expect(closed).toBe(true);
 });
 test("login redirect does not forward credentials", async () => {
   const market = make(

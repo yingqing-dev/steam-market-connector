@@ -24,6 +24,7 @@ type Result<K extends keyof MarketCalls> = MarketCalls[K][1];
 
 export class DirectMarket implements MarketTransport {
   #session?: Identity;
+  #pool?: Bun.FetchSession;
   #verified = false;
   #mode: "bun-qr" | "bun-session" | "anonymous" = "anonymous";
   get mode() {
@@ -35,19 +36,25 @@ export class DirectMarket implements MarketTransport {
     return this.#verified && !!this.#session;
   }
   logout() {
+    this.#pool?.close();
+    this.#pool = undefined;
     this.#mode = "anonymous";
     this.#verified = false;
     this.#session = undefined;
   }
   private auth() {
     if (!this.#session)
-      throw Error("Steam login required. Start steam_login_start or attach a community session.");
+      throw Error(
+        "Steam login required. Start steam_login_start or attach a community session.",
+      );
     return this.#session;
   }
   async signIn(identity: Identity, mode: "bun-qr" | "bun-session" = "bun-qr") {
     if (!sessionIdFromCookie(identity.cookie))
       throw Error("Missing community session");
     this.logout();
+    // Give each login its own connections, including the verification request.
+    this.#pool = new Bun.FetchSession();
     this.#session = identity;
     try {
       await this.verify();
@@ -95,6 +102,7 @@ export class DirectMarket implements MarketTransport {
       let r: Response;
       try {
         r = await this.http(url.href, {
+          session: this.#pool,
           method: write ? "POST" : "GET",
           redirect: "manual",
           headers,

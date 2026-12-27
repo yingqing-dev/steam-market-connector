@@ -78,7 +78,13 @@ export class SessionManager {
     this.cookies.set(userId, identity.cookie);
     if (options.storeCookie) this.storeCookies.set(userId, options.storeCookie);
     else this.storeCookies.delete(userId);
-    this.vault.save(userId, identity.steamId, identity.cookie, mode, options.storeCookie);
+    this.vault.save(
+      userId,
+      identity.steamId,
+      identity.cookie,
+      mode,
+      options.storeCookie,
+    );
     if (!options.preservePending) {
       // Old unexecuted intent from before a new login should not run.
       new PlanStore(this.db, userId).invalidatePending();
@@ -113,7 +119,8 @@ export class SessionManager {
   internalCookie(userId: string): string {
     this.require(userId);
     const cookie = this.cookies.get(userId);
-    if (!cookie) throw new Error("Missing Steam community cookie for this session");
+    if (!cookie)
+      throw new Error("Missing Steam community cookie for this session");
     return cookie;
   }
 

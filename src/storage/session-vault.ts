@@ -1,5 +1,10 @@
 import type { Database } from "bun:sqlite";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
 
 export interface PersistedSession {
   userId: string;
@@ -35,7 +40,11 @@ export function decryptSessionPayload(
   row: { ciphertext: string; iv: string; authTag: string },
 ): { steamId: string; cookie: string; storeCookie?: string } {
   const key = deriveKey(secret);
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(row.iv, "base64"));
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    key,
+    Buffer.from(row.iv, "base64"),
+  );
   decipher.setAuthTag(Buffer.from(row.authTag, "base64"));
   const plain = Buffer.concat([
     decipher.update(Buffer.from(row.ciphertext, "base64")),
@@ -52,7 +61,8 @@ export function decryptSessionPayload(
   return {
     steamId: parsed.steamId,
     cookie: parsed.cookie,
-    storeCookie: typeof parsed.storeCookie === "string" ? parsed.storeCookie : undefined,
+    storeCookie:
+      typeof parsed.storeCookie === "string" ? parsed.storeCookie : undefined,
   };
 }
 
@@ -95,7 +105,9 @@ export class SessionVault {
   }
 
   remove(userId: string): void {
-    this.db.query("DELETE FROM encrypted_sessions WHERE user_id = ?").run(userId);
+    this.db
+      .query("DELETE FROM encrypted_sessions WHERE user_id = ?")
+      .run(userId);
   }
 
   listAll(): PersistedSession[] {

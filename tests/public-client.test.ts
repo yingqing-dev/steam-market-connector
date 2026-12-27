@@ -33,7 +33,13 @@ test("PublicSteamClient parses game details, featured specials, and player count
         JSON.stringify({
           specials: {
             items: [
-              { id: 413150, name: "Stardew Valley", discount_percent: 40, currency: "CNY", final_price: 2880 },
+              {
+                id: 413150,
+                name: "Stardew Valley",
+                discount_percent: 40,
+                currency: "CNY",
+                final_price: 2880,
+              },
             ],
           },
         }),
@@ -41,9 +47,12 @@ test("PublicSteamClient parses game details, featured specials, and player count
       );
     }
     if (url.includes("GetNumberOfCurrentPlayers")) {
-      return new Response(JSON.stringify({ response: { player_count: 987654, result: 1 } }), {
-        status: 200,
-      });
+      return new Response(
+        JSON.stringify({ response: { player_count: 987654, result: 1 } }),
+        {
+          status: 200,
+        },
+      );
     }
     return new Response("not found", { status: 404 });
   }) as unknown as typeof fetch;

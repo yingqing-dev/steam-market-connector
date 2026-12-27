@@ -30,13 +30,23 @@ test("SessionVault is off by default and removes entries on logout/corrupt key",
   // Disabled by default (no secret key)
   const disabled = new SessionVault(db);
   expect(disabled.enabled).toBe(false);
-  disabled.save(user.id, "76561199123456789", "steamLoginSecure=abc", "bun-session");
+  disabled.save(
+    user.id,
+    "76561199123456789",
+    "steamLoginSecure=abc",
+    "bun-session",
+  );
   expect(disabled.listAll()).toEqual([]);
 
   // Enabled with secret key
   const enabled = new SessionVault(db, "strong-key");
   expect(enabled.enabled).toBe(true);
-  enabled.save(user.id, "76561199123456789", "steamLoginSecure=abc", "bun-session");
+  enabled.save(
+    user.id,
+    "76561199123456789",
+    "steamLoginSecure=abc",
+    "bun-session",
+  );
   const rows = enabled.listAll();
   expect(rows.length).toBe(1);
   expect(rows[0]!.steamId).toBe("76561199123456789");

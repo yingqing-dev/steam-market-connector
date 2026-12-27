@@ -1,3 +1,5 @@
+import { hasC0Control } from "../ascii";
+
 export function id(value: unknown, name: string) {
   if (
     typeof value !== "string" ||
@@ -22,7 +24,7 @@ export function label(value: unknown, name = "marketHashName") {
     typeof value !== "string" ||
     !value.trim() ||
     value.length > 512 ||
-    /[\x00-\x1f]/.test(value) ||
+    hasC0Control(value) ||
     [".", ".."].includes(value)
   )
     throw new Error("Invalid " + name);

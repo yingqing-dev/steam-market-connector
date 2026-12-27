@@ -13,12 +13,16 @@ export interface UserConfig {
   local?: boolean;
 }
 
-export function configDir(env: Record<string, string | undefined> = process.env): string {
+export function configDir(
+  env: Record<string, string | undefined> = process.env,
+): string {
   const base = env.XDG_CONFIG_HOME || join(env.HOME ?? homedir(), ".config");
   return join(base, "steam-market-connector");
 }
 
-export function configFilePath(env: Record<string, string | undefined> = process.env): string {
+export function configFilePath(
+  env: Record<string, string | undefined> = process.env,
+): string {
   return join(configDir(env), "config.json");
 }
 
@@ -27,7 +31,9 @@ export function validateProxyUrl(proxy: string): string {
   try {
     parsed = new URL(proxy);
   } catch {
-    throw new Error(`Invalid proxy URL "${proxy}". Expected e.g. http://127.0.0.1:7890`);
+    throw new Error(
+      `Invalid proxy URL "${proxy}". Expected e.g. http://127.0.0.1:7890`,
+    );
   }
   if (!["http:", "https:"].includes(parsed.protocol)) {
     throw new Error(
@@ -61,14 +67,17 @@ export function loadUserConfig(
     raw = readFileSync(file, "utf8");
   } catch (e: unknown) {
     if ((e as { code?: string })?.code === "ENOENT") return {};
-    throw new Error(`Failed to read ${file}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(
+      `Failed to read ${file}: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e },
+    );
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    throw new Error(`Invalid JSON in ${file}: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`Invalid JSON in ${file}`, { cause: e });
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`Expected a JSON object in ${file}`);
@@ -95,7 +104,9 @@ export function formatNetworkError(
   context: { url: string; proxy?: string; local: boolean },
 ): string {
   const msg = error instanceof Error ? error.message : String(error);
-  const proxyInfo = context.proxy ? `active proxy: ${redactProxy(context.proxy)}` : "proxy: disabled (direct)";
+  const proxyInfo = context.proxy
+    ? `active proxy: ${redactProxy(context.proxy)}`
+    : "proxy: disabled (direct)";
 
   if (/429/.test(msg)) {
     return `Steam rate-limited the request (HTTP 429). Wait briefly or use the order book ('steam-market book <name>') instead. [${proxyInfo}]`;

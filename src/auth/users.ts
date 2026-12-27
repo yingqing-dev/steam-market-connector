@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { hasAsciiControl } from "../ascii";
 
 export type Scope = "read" | "trade";
 export type User = {
@@ -46,12 +47,14 @@ const sha256 = (value: string) =>
 export function normalizeScopes(input: string[] | string | undefined): Scope[] {
   const values =
     typeof input === "string"
-      ? input.split(",").map((v) => v.trim()).filter(Boolean)
-      : input ?? ["read"];
+      ? input
+          .split(",")
+          .map((v) => v.trim())
+          .filter(Boolean)
+      : (input ?? ["read"]);
   const scopes = new Set<Scope>();
   for (const value of values) {
-    if (!SCOPES.has(value as Scope))
-      throw new Error("Unknown scope: " + value);
+    if (!SCOPES.has(value as Scope)) throw new Error("Unknown scope: " + value);
     scopes.add(value as Scope);
   }
   if (!scopes.size) scopes.add("read");
@@ -75,29 +78,32 @@ export class UserStore {
 
   createUser(input: { name: string; steamId?: string }): User {
     const name = input.name?.trim();
-    if (!name || name.length > 80 || /[\x00-\x1f\x7f]/.test(name))
+    if (!name || name.length > 80 || hasAsciiControl(name))
       throw new Error("Invalid user name");
     if (input.steamId !== undefined && !/^\d{17}$/.test(input.steamId))
       throw new Error("Invalid Steam ID");
     const now = new Date().toISOString();
     const id = randomUUID();
-    this.db.run("INSERT INTO users(id,name,steam_id,created_at,updated_at) VALUES(?,?,?,?,?)", [
-      id,
-      name,
-      input.steamId ?? null,
-      now,
-      now,
-    ]);
+    this.db.run(
+      "INSERT INTO users(id,name,steam_id,created_at,updated_at) VALUES(?,?,?,?,?)",
+      [id, name, input.steamId ?? null, now, now],
+    );
     return this.getUser(id)!;
   }
 
   getUser(id: string): User | undefined {
-    const row = this.db.query("SELECT * FROM users WHERE id=?").get(id) as UserRow | null;
+    const row = this.db
+      .query("SELECT * FROM users WHERE id=?")
+      .get(id) as UserRow | null;
     return row ? toUser(row) : undefined;
   }
 
   listUsers(): User[] {
-    return (this.db.query("SELECT * FROM users ORDER BY created_at").all() as UserRow[]).map(toUser);
+    return (
+      this.db
+        .query("SELECT * FROM users ORDER BY created_at")
+        .all() as UserRow[]
+    ).map(toUser);
   }
 
   steamIdOwner(steamId: string): string | undefined {
@@ -119,10 +125,11 @@ export class UserStore {
         if (owner && owner !== userId)
           throw new Error("Steam account is already linked to another user");
         if (user.steamId !== steamId)
-          this.db.run(
-            "UPDATE users SET steam_id=?, updated_at=? WHERE id=?",
-            [steamId, new Date().toISOString(), userId],
-          );
+          this.db.run("UPDATE users SET steam_id=?, updated_at=? WHERE id=?", [
+            steamId,
+            new Date().toISOString(),
+            userId,
+          ]);
       })
       .immediate();
   }
@@ -141,13 +148,20 @@ export class UserStore {
     if (!this.getUser(userId)) throw new Error("Unknown user");
     const scopes = normalizeScopes(input.scopes);
     const label = input.label?.trim() || null;
-    if (label && (label.length > 120 || /[\x00-\x1f\x7f]/.test(label)))
+    if (label && (label.length > 120 || hasAsciiControl(label)))
       throw new Error("Invalid token label");
     const token = "smcp_" + randomBytes(32).toString("base64url");
     const tokenId = randomUUID();
     this.db.run(
       "INSERT INTO tokens(id,user_id,token_hash,scopes,label,created_at) VALUES(?,?,?,?,?,?)",
-      [tokenId, userId, sha256(token), JSON.stringify(scopes), label, new Date().toISOString()],
+      [
+        tokenId,
+        userId,
+        sha256(token),
+        JSON.stringify(scopes),
+        label,
+        new Date().toISOString(),
+      ],
     );
     return { token, tokenId, scopes };
   }

@@ -24,7 +24,9 @@ function parse(args: string[]) {
 }
 function tokenFile(path: string, token: string, force: boolean) {
   if (existsSync(path) && !force)
-    throw new Error("Refusing to overwrite existing token file without --force: " + path);
+    throw new Error(
+      "Refusing to overwrite existing token file without --force: " + path,
+    );
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, token + "\n", { mode: 0o600 });
 }
@@ -66,7 +68,11 @@ if (positional[0] === "user" && positional[1] === "create") {
     scopes,
     label: o["token-label"],
   });
-  const result: Record<string, unknown> = { user, tokenId: token.tokenId, scopes: token.scopes };
+  const result: Record<string, unknown> = {
+    user,
+    tokenId: token.tokenId,
+    scopes: token.scopes,
+  };
   if (o["token-out"]) {
     tokenFile(o["token-out"], token.token, !!o.force);
     result.tokenPath = o["token-out"];

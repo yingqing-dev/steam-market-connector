@@ -13,13 +13,20 @@ type Args = Record<string, unknown>;
 
 const decimal = z.string().regex(/^\d{1,20}$/, "positive decimal string");
 const account = {
-  steamId: decimal.optional().describe("Steam account id; defaults to the signed-in account"),
+  steamId: decimal
+    .optional()
+    .describe("Steam account id; defaults to the signed-in account"),
   appId: z.number().int().min(1).optional().describe("Default 730 (CS2)"),
-  contextId: decimal.optional().describe("Default \"2\""),
+  contextId: decimal.optional().describe('Default "2"'),
 };
 const item = {
   assetId: decimal.optional().describe("One inventory asset id"),
-  marketHashName: z.string().min(1).max(512).optional().describe("Exact Steam market hash name"),
+  marketHashName: z
+    .string()
+    .min(1)
+    .max(512)
+    .optional()
+    .describe("Exact Steam market hash name"),
 };
 const filter = {
   ...account,
@@ -34,7 +41,11 @@ function assertOptionalNumber(name: string, description: string) {
   return z.number().int().min(1).optional().describe(description);
 }
 const price = {
-  buyerPaysCents: z.number().int().min(1).describe("Exact buyer total per unit in CNY fen"),
+  buyerPaysCents: z
+    .number()
+    .int()
+    .min(1)
+    .describe("Exact buyer total per unit in CNY fen"),
 };
 const plan = { planId: z.string().min(1).max(200) };
 const target = { ...game, listingId: decimal };
@@ -57,7 +68,10 @@ function page(a: Args) {
 }
 
 export function buildServer(app: App, auth: Auth): McpServer {
-  const server = new McpServer({ name: app.config.name, version: app.config.version });
+  const server = new McpServer({
+    name: app.config.name,
+    version: app.config.version,
+  });
   const userId = auth.user.id;
   const requireSession = () => app.sessions.require(userId);
   const assertTrade = () => {
@@ -66,7 +80,8 @@ export function buildServer(app: App, auth: Auth): McpServer {
   };
   const inventory = (a: Args) => {
     const session = requireSession();
-    const steamId = a.steamId == null ? session.steamId : id(a.steamId, "steamId");
+    const steamId =
+      a.steamId == null ? session.steamId : id(a.steamId, "steamId");
     return session.client.getInventory(steamId, appId(a), contextId(a));
   };
   const resolveMarketName = async (a: Args) => {
@@ -152,14 +167,18 @@ export function buildServer(app: App, auth: Auth): McpServer {
       inputSchema: {},
     },
     async () =>
-      text({ login: app.logins.status(userId), session: app.sessions.status(userId) }),
+      text({
+        login: app.logins.status(userId),
+        session: app.sessions.status(userId),
+      }),
   );
 
   server.registerTool(
     "steam_login_cancel",
     {
       title: "Cancel QR login",
-      description: "Cancel a pending QR login attempt without affecting an already attached session.",
+      description:
+        "Cancel a pending QR login attempt without affecting an already attached session.",
       inputSchema: {},
       annotations: sessionAnnotations,
     },
@@ -182,7 +201,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
       const a = raw as Args;
       const parsed = parseCommunitySession(String(a.cookie));
       const completed = await completeSessionId(parsed);
-      const session = await app.sessions.attach(userId, completed, "bun-session");
+      const session = await app.sessions.attach(
+        userId,
+        completed,
+        "bun-session",
+      );
       return text({
         steamId: session.steamId,
         mode: session.mode,
@@ -195,7 +218,8 @@ export function buildServer(app: App, auth: Auth): McpServer {
     "steam_logout",
     {
       title: "Log out Steam session",
-      description: "Detach the current Steam session for this user and expire unexecuted plans.",
+      description:
+        "Detach the current Steam session for this user and expire unexecuted plans.",
       inputSchema: {},
       annotations: sessionAnnotations,
     },
@@ -273,7 +297,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
           () => session.client.getOrderBook(nid, cur),
           { fresh: a.fresh === true },
         );
-        return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+        return text({
+          ...res.value,
+          cached: res.cached,
+          cachedAt: res.cachedAt,
+        });
       }
       if (currency(a) !== 23)
         throw new Error("Direct order book reports the Steam session currency");
@@ -330,7 +358,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
     async (raw) => {
       const a = raw as Args;
       const search = label(a.search, "search");
-      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const cc =
+        typeof a.cc === "string" && a.cc.trim()
+          ? a.cc.trim().toUpperCase()
+          : "CN";
       const limit = a.limit == null ? 10 : integer(a.limit, "limit", 25);
       const res = await app.cache.getOrFetch(
         `game_price:${cc}:${limit}:${search.toLowerCase()}`,
@@ -338,7 +369,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
         () => new PublicSteamClient().searchGames(search, { cc, limit }),
         { fresh: a.fresh === true },
       );
-      return text({ rows: res.value, cached: res.cached, cachedAt: res.cachedAt });
+      return text({
+        rows: res.value,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+      });
     },
   );
 
@@ -358,7 +393,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
     async (raw) => {
       const a = raw as Args;
       const aid = integer(a.appId, "appId");
-      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const cc =
+        typeof a.cc === "string" && a.cc.trim()
+          ? a.cc.trim().toUpperCase()
+          : "CN";
       const res = await app.cache.getOrFetch(
         `game_details:${cc}:${aid}`,
         10 * 60_000,
@@ -384,15 +422,24 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      const category = a.category === "top_sellers" ? "top_sellers" : "specials";
-      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const category =
+        a.category === "top_sellers" ? "top_sellers" : "specials";
+      const cc =
+        typeof a.cc === "string" && a.cc.trim()
+          ? a.cc.trim().toUpperCase()
+          : "CN";
       const res = await app.cache.getOrFetch(
         `featured:${cc}:${category}`,
         10 * 60_000,
         () => new PublicSteamClient().getFeatured({ cc, category }),
         { fresh: a.fresh === true },
       );
-      return text({ category, rows: res.value, cached: res.cached, cachedAt: res.cachedAt });
+      return text({
+        category,
+        rows: res.value,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+      });
     },
   );
 
@@ -515,7 +562,9 @@ export function buildServer(app: App, auth: Auth): McpServer {
         ...filter,
         page: z.number().int().min(1).max(10000).optional(),
         marketKey: z.string().min(1).max(512).optional(),
-        event: z.enum(["sold", "bought", "listed", "cancelled", "unknown"]).optional(),
+        event: z
+          .enum(["sold", "bought", "listed", "cancelled", "unknown"])
+          .optional(),
       },
       annotations: readAnnotations,
     },
@@ -569,7 +618,8 @@ export function buildServer(app: App, auth: Auth): McpServer {
     "steam_my_listings",
     {
       title: "My Steam market listings",
-      description: "Read the signed-in account's active listings, separate from completed sales.",
+      description:
+        "Read the signed-in account's active listings, separate from completed sales.",
       inputSchema: { page: z.number().int().min(1).max(10000).optional() },
       annotations: readAnnotations,
     },
@@ -641,10 +691,18 @@ export function buildServer(app: App, auth: Auth): McpServer {
         try {
           items.push({
             ...group,
-            ...(await session.client.overview(appId(a), marketHashName, currency(a))),
+            ...(await session.client.overview(
+              appId(a),
+              marketHashName,
+              currency(a),
+            )),
           });
         } catch (error) {
-          items.push({ ...group, error: error instanceof Error ? error.message : "Steam request failed" });
+          items.push({
+            ...group,
+            error:
+              error instanceof Error ? error.message : "Steam request failed",
+          });
         }
       }
       return text({ mode: "read-only", items, totalTypes: groups.size });
@@ -691,7 +749,8 @@ export function buildServer(app: App, auth: Auth): McpServer {
     "steam_prepare_cancel",
     {
       title: "Prepare cancellation",
-      description: "Prepare cancellation of one identifiable listing. No write happens until steam_execute_plan.",
+      description:
+        "Prepare cancellation of one identifiable listing. No write happens until steam_execute_plan.",
       inputSchema: target,
       annotations: sessionAnnotations,
     },
@@ -747,7 +806,8 @@ export function buildServer(app: App, auth: Auth): McpServer {
     "steam_plan_status",
     {
       title: "Plan status",
-      description: "Read one plan by id, or the most recent plans when planId is omitted.",
+      description:
+        "Read one plan by id, or the most recent plans when planId is omitted.",
       inputSchema: { planId: z.string().min(1).max(200).optional() },
       annotations: readAnnotations,
     },
@@ -755,9 +815,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       const a = raw as Args;
       const store = app.planStore(userId);
       return text(
-        a.planId == null
-          ? store.list()
-          : store.get(label(a.planId, "planId")),
+        a.planId == null ? store.list() : store.get(label(a.planId, "planId")),
       );
     },
   );
@@ -773,7 +831,9 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      return text(await app.trades(userId).reconcile(label(a.planId, "planId")));
+      return text(
+        await app.trades(userId).reconcile(label(a.planId, "planId")),
+      );
     },
   );
 

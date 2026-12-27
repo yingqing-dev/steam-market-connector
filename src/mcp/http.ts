@@ -4,11 +4,16 @@ import type { Auth } from "../auth/users";
 import { buildServer } from "./server";
 
 function bearer(request: Request): string | undefined {
-  const match = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "");
+  const match = /^Bearer\s+(.+)$/i.exec(
+    request.headers.get("authorization") ?? "",
+  );
   return match?.[1]?.trim();
 }
 
-export function authenticateRequest(app: App, request: Request): Auth | undefined {
+export function authenticateRequest(
+  app: App,
+  request: Request,
+): Auth | undefined {
   const token = bearer(request);
   return token ? app.users.authenticate(token) : undefined;
 }
@@ -26,7 +31,8 @@ export function startHttpServer(app: App) {
           name: app.config.name,
           version: app.config.version,
         });
-      if (url.pathname !== "/mcp") return new Response("Not Found", { status: 404 });
+      if (url.pathname !== "/mcp")
+        return new Response("Not Found", { status: 404 });
       const auth = authenticateRequest(app, request);
       if (!auth)
         return new Response(JSON.stringify({ error: "Unauthorized" }), {

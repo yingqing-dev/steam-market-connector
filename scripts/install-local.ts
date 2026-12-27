@@ -1,5 +1,11 @@
 #!/usr/bin/env bun
-import { lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +16,11 @@ const skillsRoot = join(homedir(), ".agents", "skills");
 const skillTarget = join(skillsRoot, "steam-market-connector");
 
 // 1. Register global `steam-market` CLI binary via `bun link` (keeps zero mise overhead).
-const link = Bun.spawnSync(["bun", "link"], { cwd: repoRoot, stdout: "inherit", stderr: "inherit" });
+const link = Bun.spawnSync(["bun", "link"], {
+  cwd: repoRoot,
+  stdout: "inherit",
+  stderr: "inherit",
+});
 if (link.exitCode !== 0) {
   process.exit(link.exitCode);
 }

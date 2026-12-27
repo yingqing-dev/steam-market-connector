@@ -3,7 +3,10 @@ import { id } from "./validation";
 export type Identity = { steamId: string; cookie: string };
 
 // Extract only the Steam Community cookies from the auth library's cookie list.
-export function communityIdentity(steamId: string, cookies: string[]): Identity {
+export function communityIdentity(
+  steamId: string,
+  cookies: string[],
+): Identity {
   const values = new Map<string, string>();
   for (const raw of cookies) {
     if (!/;\s*Domain=\.?steamcommunity\.com\s*(?:;|$)/i.test(raw)) continue;
@@ -27,11 +30,16 @@ export function communityIdentity(steamId: string, cookies: string[]): Identity 
 }
 
 /** Extract the optional store.steampowered.com cookie pair for account/history reads. */
-export function storeIdentity(steamId: string, cookies: string[]): string | undefined {
+export function storeIdentity(
+  steamId: string,
+  cookies: string[],
+): string | undefined {
   const values = new Map<string, string>();
   for (const raw of cookies) {
-    if (!/;\s*Domain=\.?store\.steampowered\.com\s*(?:;|$)/i.test(raw)) continue;
-    const [, key, value] = /^(steamLoginSecure|sessionid)=([^;\s]+)/.exec(raw) ?? [];
+    if (!/;\s*Domain=\.?store\.steampowered\.com\s*(?:;|$)/i.test(raw))
+      continue;
+    const [, key, value] =
+      /^(steamLoginSecure|sessionid)=([^;\s]+)/.exec(raw) ?? [];
     if (key && value) values.set(key, value);
   }
   const login = values.get("steamLoginSecure");

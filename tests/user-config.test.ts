@@ -44,8 +44,12 @@ test("loadUserConfig parses proxy, url, sessionKey, and local", () => {
 });
 
 test("validateProxyUrl rejects invalid protocols and redactProxy hides credentials", () => {
-  expect(validateProxyUrl("http://127.0.0.1:7890")).toBe("http://127.0.0.1:7890");
-  expect(() => validateProxyUrl("ftp://127.0.0.1:21")).toThrow("Unsupported proxy protocol");
+  expect(validateProxyUrl("http://127.0.0.1:7890")).toBe(
+    "http://127.0.0.1:7890",
+  );
+  expect(() => validateProxyUrl("ftp://127.0.0.1:21")).toThrow(
+    "Unsupported proxy protocol",
+  );
   expect(() => validateProxyUrl("not-a-url")).toThrow("Invalid proxy URL");
   expect(redactProxy("http://alice:secret@127.0.0.1:7890")).toBe(
     "http://***:***@127.0.0.1:7890",

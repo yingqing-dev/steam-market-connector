@@ -12,8 +12,14 @@ export class MarketCache {
   get<T>(key: string): CacheResult<T> | undefined {
     const now = Date.now();
     const row = this.db
-      .query("SELECT payload, cached_at, expires_at FROM market_cache WHERE key = ?")
-      .get(key) as { payload: string; cached_at: string; expires_at: number } | null;
+      .query(
+        "SELECT payload, cached_at, expires_at FROM market_cache WHERE key = ?",
+      )
+      .get(key) as {
+      payload: string;
+      cached_at: string;
+      expires_at: number;
+    } | null;
     if (!row) return undefined;
     if (row.expires_at <= now) {
       this.db.query("DELETE FROM market_cache WHERE key = ?").run(key);

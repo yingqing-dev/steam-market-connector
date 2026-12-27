@@ -4,12 +4,7 @@ import { communityIdentity, storeIdentity } from "../steam/login";
 import type { SessionManager } from "./sessions";
 
 export type LoginStatus =
-  | "idle"
-  | "pending"
-  | "waiting"
-  | "authenticated"
-  | "failed"
-  | "expired";
+  "idle" | "pending" | "waiting" | "authenticated" | "failed" | "expired";
 export type LoginState = {
   status: LoginStatus;
   qrUrl?: string;
@@ -51,7 +46,9 @@ export class LoginManager {
       this.states.set(userId, { status: "idle" });
   }
 
-  async start(userId: string): Promise<{ qrUrl: string; png: Buffer; expiresAt: string }> {
+  async start(
+    userId: string,
+  ): Promise<{ qrUrl: string; png: Buffer; expiresAt: string }> {
     this.cancel(userId);
     const generation = this.nextGeneration(userId);
     const session = new LoginSession(EAuthTokenPlatformType.WebBrowser);
@@ -67,12 +64,19 @@ export class LoginManager {
     const current = () => this.generations.get(userId) === generation;
     const finish = (state: Partial<LoginState> & { status: LoginStatus }) => {
       if (!current()) return;
-      this.states.set(userId, { ...(this.states.get(userId) ?? { status: "pending" as const }), ...state });
+      this.states.set(userId, {
+        ...(this.states.get(userId) ?? { status: "pending" as const }),
+        ...state,
+      });
       this.attempts.delete(userId);
     };
 
-    session.on("error", () => finish({ status: "failed", error: "Steam login failed" }));
-    session.once("timeout", () => finish({ status: "expired", error: "QR code expired" }));
+    session.on("error", () =>
+      finish({ status: "failed", error: "Steam login failed" }),
+    );
+    session.once("timeout", () =>
+      finish({ status: "expired", error: "QR code expired" }),
+    );
     session.once("remoteInteraction", () => {
       if (current())
         this.states.set(userId, {
@@ -85,8 +89,14 @@ export class LoginManager {
       try {
         const cookies = await session.getWebCookies();
         if (!current()) return;
-        const identity = communityIdentity(session.steamID.getSteamID64(), cookies);
-        const storeCookie = storeIdentity(session.steamID.getSteamID64(), cookies);
+        const identity = communityIdentity(
+          session.steamID.getSteamID64(),
+          cookies,
+        );
+        const storeCookie = storeIdentity(
+          session.steamID.getSteamID64(),
+          cookies,
+        );
         await this.sessions.attach(userId, identity, "bun-qr", { storeCookie });
         if (current())
           this.states.set(userId, {
@@ -100,7 +110,8 @@ export class LoginManager {
           this.states.set(userId, {
             ...(this.states.get(userId) ?? { status: "pending" as const }),
             status: "failed",
-            error: error instanceof Error ? error.message : "Steam login failed",
+            error:
+              error instanceof Error ? error.message : "Steam login failed",
           });
       } finally {
         if (current()) this.attempts.delete(userId);
@@ -109,7 +120,10 @@ export class LoginManager {
 
     try {
       const { qrChallengeUrl } = await session.startWithQR();
-      if (!qrChallengeUrl || new URL(qrChallengeUrl).origin !== "https://s.team")
+      if (
+        !qrChallengeUrl ||
+        new URL(qrChallengeUrl).origin !== "https://s.team"
+      )
         throw new Error("Unexpected QR login origin");
       if (!current()) throw new Error("Login cancelled");
       this.states.set(userId, {
