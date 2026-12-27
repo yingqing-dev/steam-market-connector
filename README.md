@@ -1,6 +1,6 @@
 # Steam Market Connector
 
-当前版本：**0.1.8** · 开源协议：[MIT](LICENSE)
+当前版本：**0.1.9** · 开源协议：[MIT](LICENSE)
 
 基于 Bun 的多用户 **Steam 社区市场 AI 连接器**。通过**唯一核心引擎**同时暴露 **MCP** 与 **CLI** 两种入口，内置分级 Bearer Token 鉴权、会话隔离（默认纯内存，可选加密持久化）以及两段式可审计交易计划。
 
@@ -65,7 +65,7 @@ steam-market trades --event sold --table
 # 交易命令（需要 Token 具备 trade scope）
 steam-market prepare-listing --market-hash-name "Recoil Case" --quantity 1 --buyer-pays-cents 185
 steam-market execute <planId>
-steam-market reconcile <planId>
+steam-market reconcile <planId> --wait   # 每 4 秒自动轮询手机确认结果（默认超时 180 秒）
 
 # 通用逃生舱：调用任意已注册的 MCP 工具
 steam-market tools

@@ -40,6 +40,12 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   expect(doc.kind).toBe("doctor");
   expect(doc.table).toBe(true);
 
+  const rec = parseCliArgs(["reconcile", "plan-123", "--wait", "--timeout", "90"], {});
+  expect(rec.toolName).toBe("steam_reconcile");
+  expect(rec.wait).toBe(true);
+  expect(rec.timeoutSeconds).toBe(90);
+  expect(rec.args).toEqual({ planId: "plan-123" });
+
   const login = parseCliArgs(["login-start", "--qr-out", "/tmp/qr.png", "--qr-ascii"], {});
   expect(login.toolName).toBe("steam_login_start");
   expect(login.qrOut).toBe("/tmp/qr.png");

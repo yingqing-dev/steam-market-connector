@@ -39,7 +39,7 @@ Run `steam-market` directly (global `bun link` command). In a non-linked worktre
 2. Execute immediately when the user explicitly authorized the price/item:
    - `steam-market execute <planId>`
 3. Reconcile after Steam Mobile confirmation (`awaiting_guard`) or timeout (`unknown`):
-   - `steam-market reconcile <planId>`
+   - `steam-market reconcile <planId> --wait` (polls every 4s up to 180s until verified)
 4. Inspect / discard:
    - `steam-market pending [--table]`
    - `steam-market plan [planId] [--table]`

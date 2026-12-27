@@ -80,6 +80,7 @@ export interface ParsedCli {
   qrOut?: string;
   qrAscii?: boolean;
   table?: boolean;
+  wait?: boolean;
   timeoutSeconds?: number;
 }
 
@@ -146,6 +147,7 @@ export function parseCliArgs(
   let qrOut: string | undefined;
   let qrAscii = false;
   let table = false;
+  let wait = false;
   let jsonArgs: Record<string, unknown> = {};
   const flags: Record<string, unknown> = {};
   const positionals: string[] = [];
@@ -157,6 +159,10 @@ export function parseCliArgs(
     }
     if (arg === "--local") {
       local = true;
+      continue;
+    }
+    if (arg === "--wait") {
+      wait = true;
       continue;
     }
     if (arg === "--table") {
@@ -271,6 +277,10 @@ export function parseCliArgs(
   if (positionalKey && positionals[1] !== undefined && merged[positionalKey] === undefined) {
     merged[positionalKey] = coerceValue(positionalKey, positionals[1]);
   }
+  const rawTimeout = typeof merged.timeout === "number" ? merged.timeout : Number(merged.timeout ?? 180);
+  const timeoutSeconds =
+    Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 600) : 180;
+  if (wait) delete merged.timeout;
 
   // Stateless fee estimation works completely offline without requiring the server.
   if (command === "fee" && !explicitUrl) {
@@ -296,6 +306,8 @@ export function parseCliArgs(
     qrOut,
     qrAscii,
     table,
+    wait,
+    timeoutSeconds,
     args: merged,
   };
 }
@@ -609,7 +621,7 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   dismiss <planId> Discard an unexecuted plan
   pending          List unexecuted plans
   plan [planId]    Show one plan or recent plans
-  reconcile <id>   Recheck plan listings without resubmitting
+  reconcile <id>   Recheck plan listings (--wait polls every 4s until confirmed, --timeout 180)
 `;
 }
 
@@ -748,6 +760,41 @@ export async function runCli(
         out(JSON.stringify(tools, null, 2));
       }
       return 0;
+    }
+
+    if (parsed.wait && parsed.toolName === "steam_reconcile") {
+      const deadline = Date.now() + (parsed.timeoutSeconds ?? 180) * 1000;
+      let lastText = "";
+      let lastData: Record<string, unknown> | undefined;
+      while (Date.now() < deadline) {
+        const res = await client.callTool({ name: "steam_reconcile", arguments: parsed.args });
+        const content = Array.isArray(res.content) ? res.content : [];
+        const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+        if (res.isError) {
+          err(textItem?.text ?? JSON.stringify(res, null, 2));
+          return 1;
+        }
+        lastText = textItem?.text ?? "";
+        try {
+          lastData = JSON.parse(lastText) as Record<string, unknown>;
+        } catch {
+          out(lastText);
+          return 0;
+        }
+        const status = typeof lastData.status === "string" ? lastData.status : "";
+        if (status && status !== "awaiting_guard" && status !== "checking" && status !== "sending") {
+          out(parsed.table ? formatTable("steam_plan_status", lastData) : JSON.stringify(lastData, null, 2));
+          return status === "verified" ? 0 : 1;
+        }
+        await Bun.sleep(4000);
+      }
+      if (lastData) {
+        out(parsed.table ? formatTable("steam_plan_status", lastData) : JSON.stringify(lastData, null, 2));
+      } else if (lastText) {
+        out(lastText);
+      }
+      err("Timed out waiting for Steam Mobile confirmation.");
+      return 1;
     }
 
     const result = await client.callTool({
