@@ -27,7 +27,8 @@ bun install --frozen-lockfile --ignore-scripts
 
 # 可选：一键挂载全局 `steam-market` 命令，并把配套 Agent Skill 软链到 ~/.agents/skills/
 bun run link
-# 说明：`bun run link` 指向当前目录的代码（在其他克隆/worktree 再次执行会覆盖软链）；
+# 说明：请用 `bun run link` 而非裸 `bun link`（后者不会自动软链 Skill；它不会覆盖 Bun 原生 `bun link`）。
+# `bun run link` 指向当前目录的代码（在其他克隆/worktree 再次执行会覆盖软链）；
 # 运行 `steam-market` 时的 Bun 版本则取决于执行命令时所在目录的 PATH / mise 环境（#!/usr/bin/env bun）。
 
 # 创建用户与带交易权限的 Token（注意妥善保存，文件权限 0600）

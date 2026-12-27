@@ -14,7 +14,7 @@ Repository-level guidelines for AI coding agents working on `steam-market-connec
 - `src/` — application source only; **no `*.test.ts` files inside `src/`**.
 - `tests/` — all unit, integration, and consistency tests (including `tests/consistency.test.ts`).
 - `skills/steam-market-connector/` — canonical Agent Skill bundled with the repo (`bun run link` symlinks it into `~/.agents/skills/`).
-- `scripts/install-local.ts` — runs `bun link` + symlinks the bundled Skill without wrapping `mise`.
+- `scripts/install-local.ts` — invoked via `bun run link` (does not override built-in `bun link`); runs `bun link` + symlinks the bundled Skill into `~/.agents/skills/`. **Always use `bun run link`, not bare `bun link`**, so the global CLI and Skill stay linked together.
 - `scripts/admin.ts` — operator CLI for users, tokens, and Steam ID links only.
 
 ## Versioning & consistency
