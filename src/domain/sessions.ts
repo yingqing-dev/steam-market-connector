@@ -46,6 +46,7 @@ export class SessionManager {
     userId: string,
     identity: Identity,
     mode: "bun-qr" | "bun-session",
+    options: { preservePending?: boolean } = {},
   ): Promise<SteamSession> {
     const user = this.users.getUser(userId);
     if (!user) throw new Error("Unknown user");
@@ -75,18 +76,27 @@ export class SessionManager {
     this.sessions.set(userId, session);
     this.cookies.set(userId, identity.cookie);
     this.vault.save(userId, identity.steamId, identity.cookie, mode);
-    // Old unexecuted intent from before this session should not run.
-    new PlanStore(this.db, userId).invalidatePending();
+    if (!options.preservePending) {
+      // Old unexecuted intent from before a new login should not run.
+      new PlanStore(this.db, userId).invalidatePending();
+    }
     return session;
   }
 
-  async restorePersisted(): Promise<{ restored: number; dropped: number }> {
+  async restorePersisted(
+    options: { preservePending?: boolean } = {},
+  ): Promise<{ restored: number; dropped: number }> {
     if (!this.vault.enabled) return { restored: 0, dropped: 0 };
     let restored = 0;
     let dropped = 0;
     for (const entry of this.vault.listAll()) {
       try {
-        await this.attach(entry.userId, { steamId: entry.steamId, cookie: entry.cookie }, entry.mode);
+        await this.attach(
+          entry.userId,
+          { steamId: entry.steamId, cookie: entry.cookie },
+          entry.mode,
+          options,
+        );
         restored++;
       } catch {
         this.vault.remove(entry.userId);

@@ -780,13 +780,13 @@ export async function runCli(
         ? { ...baseEnv, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
         : baseEnv;
       const config = loadConfig(effectiveEnv);
-      localApp = new App(config);
+      localApp = new App(config, { preservePending: true });
       const auth = localApp.users.authenticate(parsed.token);
       if (!auth) {
         err("Invalid or revoked Bearer token.");
         return 1;
       }
-      await localApp.sessions.restorePersisted();
+      await localApp.sessions.restorePersisted({ preservePending: true });
       localServer = buildServer(localApp, auth);
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       await Promise.all([localServer.connect(serverTransport), client.connect(clientTransport)]);

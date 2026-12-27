@@ -14,16 +14,21 @@ export class App {
   readonly logins: LoginManager;
   readonly cache: MarketCache;
 
-  constructor(readonly config: Config) {
+  constructor(
+    readonly config: Config,
+    options: { preservePending?: boolean } = {},
+  ) {
     this.db = openDatabase(config.dbPath);
     this.users = new UserStore(this.db);
     this.sessions = new SessionManager(this.users, this.db, config.sessionKey);
     this.logins = new LoginManager(this.sessions);
     this.cache = new MarketCache(this.db);
     this.cache.pruneExpired();
-    // Never replay an interrupted write; old pending intent needs a fresh session.
+    // Never replay an interrupted write; old pending intent needs a fresh session on server restart.
     recoverInterruptedAll(this.db);
-    invalidatePendingAll(this.db);
+    if (!options.preservePending) {
+      invalidatePendingAll(this.db);
+    }
   }
 
   planStore(userId: string) {
