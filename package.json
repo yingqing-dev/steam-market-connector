@@ -12,7 +12,6 @@
     "stdio": "bun src/index.ts --stdio",
     "cli": "bun src/cli.ts",
     "admin": "bun scripts/admin.ts",
-    "migrate": "bun scripts/migrate-legacy.ts",
     "check": "bunx tsc --noEmit",
     "test": "bun test"
   },

@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { estimate } from "./steam/fees";
 
 const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
 const INTEGER_KEYS = new Set([
@@ -13,11 +14,10 @@ const INTEGER_KEYS = new Set([
   "limit",
   "quantity",
   "buyerPaysCents",
-  "steamRate",
-  "publisherRate",
   "minimum",
   "increment",
 ]);
+const NUMBER_KEYS = new Set(["steamRate", "publisherRate"]);
 
 export const COMMAND_TO_TOOL: Record<string, string> = {
   status: "steam_session_status",
@@ -64,12 +64,13 @@ const POSITIONAL_MAP: Record<string, string> = {
 };
 
 export interface ParsedCli {
-  kind: "help" | "tools" | "call";
+  kind: "help" | "tools" | "call" | "local-fee";
   url: string;
+  explicitUrl: boolean;
   token?: string;
   toolName?: string;
   args: Record<string, unknown>;
-  raw?: boolean;
+  qrOut?: string;
 }
 
 function kebabToCamel(key: string): string {
@@ -90,6 +91,13 @@ function coerceValue(camelKey: string, value: string): unknown {
     }
     return n;
   }
+  if (NUMBER_KEYS.has(camelKey)) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) {
+      throw new Error(`Expected number for --${camelKey}, got "${value}"`);
+    }
+    return n;
+  }
   return value;
 }
 
@@ -98,21 +106,15 @@ export function resolveToken(
   env: Record<string, string | undefined> = process.env,
 ): string | undefined {
   if (explicit) return explicit.trim();
-  const fromEnv = env.STEAM_CONNECTOR_TOKEN ?? env.STEAM_MCP_TOKEN;
-  if (fromEnv) return fromEnv.trim();
+  if (env.STEAM_CONNECTOR_TOKEN) return env.STEAM_CONNECTOR_TOKEN.trim();
 
   const home = env.HOME ?? homedir();
-  const candidates = [
-    join(home, ".config", "steam-market-connector", "token"),
-    join(home, ".config", "steam-market-mcp", "token"),
-  ];
-  for (const file of candidates) {
-    try {
-      const content = readFileSync(file, "utf8").trim();
-      if (content) return content;
-    } catch {
-      // Ignore missing or unreadable default token files
-    }
+  const file = join(home, ".config", "steam-market-connector", "token");
+  try {
+    const content = readFileSync(file, "utf8").trim();
+    if (content) return content;
+  } catch {
+    // Missing or unreadable token file
   }
   return undefined;
 }
@@ -121,8 +123,10 @@ export function parseCliArgs(
   argv: string[],
   env: Record<string, string | undefined> = process.env,
 ): ParsedCli {
-  let url = env.STEAM_CONNECTOR_URL ?? env.STEAM_MCP_URL ?? DEFAULT_URL;
+  let url = env.STEAM_CONNECTOR_URL ?? DEFAULT_URL;
+  let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL);
   let token: string | undefined;
+  let qrOut: string | undefined;
   let jsonArgs: Record<string, unknown> = {};
   const flags: Record<string, unknown> = {};
   const positionals: string[] = [];
@@ -130,14 +134,19 @@ export function parseCliArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help" || arg === "help") {
-      return { kind: "help", url, args: {} };
+      return { kind: "help", url, explicitUrl, args: {} };
     }
-    if (arg === "--url" || arg === "--token" || arg === "--json") {
+    if (arg === "--url" || arg === "--token" || arg === "--json" || arg === "--qr-out") {
       const next = argv[++i];
       if (next === undefined) throw new Error(`Missing value for ${arg}`);
-      if (arg === "--url") url = next;
-      else if (arg === "--token") token = next;
-      else {
+      if (arg === "--url") {
+        url = next;
+        explicitUrl = true;
+      } else if (arg === "--token") {
+        token = next;
+      } else if (arg === "--qr-out") {
+        qrOut = next;
+      } else {
         const parsed = JSON.parse(next);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           throw new Error("--json must be a JSON object");
@@ -168,13 +177,13 @@ export function parseCliArgs(
 
   const command = positionals[0];
   if (!command) {
-    return { kind: "help", url, args: {} };
+    return { kind: "help", url, explicitUrl, args: {} };
   }
 
   const resolvedToken = resolveToken(token, env);
 
   if (command === "tools") {
-    return { kind: "tools", url, token: resolvedToken, args: {} };
+    return { kind: "tools", url, explicitUrl, token: resolvedToken, args: {} };
   }
 
   if (command === "call") {
@@ -191,8 +200,10 @@ export function parseCliArgs(
     return {
       kind: "call",
       url,
+      explicitUrl,
       token: resolvedToken,
       toolName,
+      qrOut,
       args: { ...jsonArgs, ...inlineJson, ...flags },
     };
   }
@@ -208,49 +219,71 @@ export function parseCliArgs(
     merged[positionalKey] = coerceValue(positionalKey, positionals[1]);
   }
 
+  // Stateless fee estimation works completely offline without requiring the server.
+  if (command === "fee" && !explicitUrl) {
+    return {
+      kind: "local-fee",
+      url,
+      explicitUrl,
+      token: resolvedToken,
+      toolName,
+      args: merged,
+    };
+  }
+
   return {
     kind: "call",
     url,
+    explicitUrl,
     token: resolvedToken,
     toolName,
+    qrOut,
     args: merged,
   };
 }
 
+export function saveQrImage(
+  content: Array<{ type?: string; data?: string; mimeType?: string }>,
+  qrOut: string,
+): string | undefined {
+  const img = content.find((c) => c.type === "image" && typeof c.data === "string");
+  if (!img?.data) return undefined;
+  mkdirSync(dirname(qrOut), { recursive: true });
+  writeFileSync(qrOut, Buffer.from(img.data, "base64"));
+  return qrOut;
+}
+
 export function helpText(): string {
-  return `steam-market-connector CLI (thin client over the shared MCP HTTP server)
+  return `steam-market-connector CLI
 
 Usage:
   steam-market [--url <url>] [--token <token>] <command> [arg] [--flag value] [--json '{}']
 
 Global options:
-  --url <url>      MCP endpoint (default: ${DEFAULT_URL}, env: STEAM_CONNECTOR_URL / STEAM_MCP_URL)
-  --token <token>  Bearer token (env: STEAM_CONNECTOR_TOKEN / STEAM_MCP_TOKEN, or ~/.config/steam-market-{connector,mcp}/token)
+  --url <url>      Server MCP endpoint (default: ${DEFAULT_URL}, env: STEAM_CONNECTOR_URL)
+  --token <token>  Bearer token (env: STEAM_CONNECTOR_TOKEN, or ~/.config/steam-market-connector/token)
   --json <object>  Pass raw JSON arguments merged with flags
+  --qr-out <path>  Save QR image PNG from login-start to disk
 
-Discovery:
+Offline commands (no server required):
+  fee <cents>      Estimate Steam & publisher fees locally (e.g. fee 555)
+
+Server commands (require a running 'bun run start' server; CLI never auto-starts it):
   tools            List all tools exposed by the server
   call <tool> [j]  Call any MCP tool directly by name
-
-Session commands:
   status           Show user, linked Steam id, session and QR login state
-  login-start      Start Steam Mobile QR login
+  login-start      Start Steam Mobile QR login (use --qr-out <path> to save PNG)
   login-status     Poll QR login state
   login-cancel     Cancel pending QR login
   attach           Attach community cookie (--cookie <header>)
   logout           Clear in-memory session and expire pending plans
-
-Read commands:
   inventory        List inventory assets (--steam-id, --app-id, --search, --market-hash-name, --asset-id)
   price [name]     Price overview and direct order book
   book [name]      Bid/ask order book (--item-name-id, --asset-id, --currency)
   history [name]   Price history series
   trades           Market trade history (--page, --event, --market-key)
   listings         Current active listings (--page)
-  fee [cents]      Local fee estimate (e.g. fee 555)
   sell-plan        Group marketable inventory with current prices (--limit, --currency)
-
-Trade commands (require 'trade' token scope):
   prepare-listing  Prepare sell plan (--market-hash-name, --quantity, --asset-id, --asset-ids, --buyer-pays-cents)
   prepare-update   Prepare price change (--listing-id, --buyer-pays-cents)
   prepare-cancel   Prepare cancellation (--listing-id)
@@ -286,9 +319,28 @@ export async function runCli(
     return 0;
   }
 
+  if (parsed.kind === "local-fee") {
+    const cents = parsed.args.buyerPaysCents;
+    if (typeof cents !== "number" || !Number.isSafeInteger(cents) || cents < 1) {
+      err("Usage: steam-market fee <positive-integer-cents> [--steam-rate N] [--publisher-rate N]");
+      return 1;
+    }
+    const result = estimate(
+      cents,
+      typeof parsed.args.steamRate === "number" ? parsed.args.steamRate : undefined,
+      typeof parsed.args.publisherRate === "number" ? parsed.args.publisherRate : undefined,
+      {
+        minimum: typeof parsed.args.minimum === "number" ? parsed.args.minimum : undefined,
+        increment: typeof parsed.args.increment === "number" ? parsed.args.increment : undefined,
+      },
+    );
+    out(JSON.stringify(result, null, 2));
+    return 0;
+  }
+
   if (!parsed.token) {
     err(
-      "Missing Bearer token. Set STEAM_CONNECTOR_TOKEN / STEAM_MCP_TOKEN, pass --token, or create ~/.config/steam-market-connector/token.",
+      "Missing Bearer token. Set STEAM_CONNECTOR_TOKEN, pass --token, or create ~/.config/steam-market-connector/token.",
     );
     return 1;
   }
@@ -322,18 +374,35 @@ export async function runCli(
       err(textItem?.text ?? JSON.stringify(result, null, 2));
       return 1;
     }
+
+    const savedQr =
+      parsed.qrOut && parsed.toolName === "steam_login_start"
+        ? saveQrImage(content, parsed.qrOut)
+        : undefined;
+
     if (textItem?.text) {
       try {
-        out(JSON.stringify(JSON.parse(textItem.text), null, 2));
+        const data = JSON.parse(textItem.text);
+        if (savedQr && data && typeof data === "object") {
+          data.qrImagePath = savedQr;
+        }
+        out(JSON.stringify(data, null, 2));
       } catch {
         out(textItem.text);
       }
       return 0;
     }
-    out(JSON.stringify(result, null, 2));
+    out(JSON.stringify(savedQr ? { qrImagePath: savedQr } : result, null, 2));
     return 0;
   } catch (e) {
-    err(e instanceof Error ? e.message : String(e));
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/ECONNREFUSED|Unable to connect|fetch failed/i.test(msg)) {
+      err(
+        `Cannot reach server at ${parsed.url}. Start it first with "bun run start" (or pass --url). CLI mode does not auto-start a daemon.`,
+      );
+    } else {
+      err(msg);
+    }
     return 1;
   } finally {
     await client.close().catch(() => {});

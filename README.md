@@ -1,11 +1,18 @@
 # Steam Market Connector
 
-Current version: **0.1.0**
+Current version: **0.1.0** · License: [MIT](LICENSE)
 
-Bun-based, multi-user **Steam Community Market AI Connector** exposing **one shared core server** through both **MCP** (Streamable HTTP + optional stdio) and a **thin CLI client**. Every user has an isolated in-memory Steam session, scoped Bearer tokens, and isolated trade plans.
+Bun-based, multi-user **Steam Community Market AI Connector**. One clean core engine exposes both **MCP** and **CLI** interfaces with scoped Bearer tokens, isolated in-memory Steam sessions, and audited trade plans.
 
-- **Mounted MCP clients** (Claude Desktop, Cursor, Antigravity, etc.) connect directly to `/mcp` or stdio.
-- **Unmounted mid-session agents, terminal users, and scripts** use the `steam-market` CLI — a thin client over the exact same `/mcp` endpoint with the exact same token, auth scopes, fee checks, and audit trail.
+## Choose the mode you need
+
+Most users only need **one** of these three modes — they share the same core logic without forcing unused infrastructure on you:
+
+| Mode | Best for | Needs a background server? | Command |
+| --- | --- | --- | --- |
+| **CLI mode** | Terminal users, shell scripts, mid-session agents without MCP mounted | **No** for offline commands (`fee`); connects to an existing server for session/market commands (never auto-starts a daemon) | `steam-market ...` / `bun run cli -- ...` |
+| **MCP stdio mode** | Desktop hosts (Claude Desktop, Cursor) that manage the child process for you | **No** (host spawns and stops it automatically) | `bun run stdio` |
+| **Server mode** (HTTP MCP) | Multi-user setups, persistent in-memory Steam sessions, shared by multiple agents/CLIs | **Yes** (run manually or manage with `launchd`/`systemd`) | `bun run start` |
 
 ## Requirements
 
@@ -16,83 +23,77 @@ Bun-based, multi-user **Steam Community Market AI Connector** exposing **one sha
 ## Quick start
 
 ```sh
-mise exec -- bun install --frozen-lockfile --ignore-scripts
+bun install --frozen-lockfile --ignore-scripts
 
-# Create a user and a trade-capable token. Keep the token file private.
-mise exec -- bun run admin -- user create \
+# Optional: install the global 'steam-market' command
+bun link
+
+# Create a user and a trade-capable token (kept private)
+bun run admin -- user create \
   --name yingqing \
   --scope read,trade \
   --token-label local \
   --token-out "$HOME/.config/steam-market-connector/token"
 
-# Start the shared HTTP server (default 127.0.0.1:8787)
-mise exec -- bun run start
+# Start the HTTP server (default 127.0.0.1:8787) only when using Server / remote CLI mode
+bun run start
 ```
 
 Health check: `GET http://127.0.0.1:8787/health`.
 MCP endpoint: `http://127.0.0.1:8787/mcp`.
 
-## Using via CLI (no MCP mount required)
+## CLI usage
 
-The CLI reads `STEAM_CONNECTOR_TOKEN` / `STEAM_MCP_TOKEN`, or `~/.config/steam-market-connector/token` (falls back to `~/.config/steam-market-mcp/token`).
+Reads `STEAM_CONNECTOR_TOKEN` / `STEAM_CONNECTOR_URL`, or `~/.config/steam-market-connector/token`.
 
 ```sh
-# List all server tools
-mise exec -- bun run cli -- tools
+# Works offline — no server or token required
+steam-market fee 555
 
-# Read examples
-mise exec -- bun run cli -- status
-mise exec -- bun run cli -- fee 555
-mise exec -- bun run cli -- inventory --search "Recoil Case"
-mise exec -- bun run cli -- price "Recoil Case"
-mise exec -- bun run cli -- listings
+# Session & market commands (connect to your running server)
+steam-market status
+steam-market login-start --qr-out /tmp/steam-qr.png
+steam-market inventory --search "Recoil Case"
+steam-market price "Recoil Case"
+steam-market listings
 
-# Trade examples (requires 'trade' scope)
-mise exec -- bun run cli -- prepare-listing --market-hash-name "Recoil Case" --quantity 1 --buyer-pays-cents 185
-mise exec -- bun run cli -- execute <planId>
-mise exec -- bun run cli -- reconcile <planId>
+# Trade commands (require 'trade' token scope)
+steam-market prepare-listing --market-hash-name "Recoil Case" --quantity 1 --buyer-pays-cents 185
+steam-market execute <planId>
+steam-market reconcile <planId>
 
-# Raw generic call
-mise exec -- bun run cli -- call steam_fee_calculate '{"buyerPaysCents":555}'
+# Escape hatch for any MCP tool
+steam-market tools
+steam-market call steam_fee_calculate '{"buyerPaysCents":555}'
 ```
 
-Run `mise exec -- bun run cli -- --help` for all commands and flags.
+If you didn't run `bun link`, replace `steam-market` with `bun run cli --`.
 
-## Using via MCP
+## MCP usage
 
-For an MCP client that supports headers:
+### Streamable HTTP (Server mode)
 
 ```json
 {
   "url": "http://127.0.0.1:8787/mcp",
   "headers": {
-    "Authorization": "Bearer <the-token-from-file>"
+    "Authorization": "Bearer <token>"
   }
 }
 ```
 
-For a local stdio client:
+### Stdio (no background server)
 
 ```sh
-STEAM_MCP_TOKEN="$(cat "$HOME/.config/steam-market-connector/token")" \
-  mise exec -- bun run stdio
+STEAM_MCP_TOKEN="$(cat "$HOME/.config/steam-market-connector/token")" bun run stdio
 ```
-
-## Login and sessions
-
-There is no terminal input prompt and no automatic QR start. Attach a Steam session once per server process:
-
-1. **QR login.** Call `steam_login_start` (or `cli -- login-start`). Display the returned QR image / `qrUrl` to the user and poll `steam_login_status` until `authenticated`.
-2. **Attach an existing community session.** Call `steam_attach_session` (or `cli -- attach --cookie <header>`) with a cookie header containing `steamLoginSecure` (and optionally `sessionid`).
-
-Sessions live only in process memory and are never written to SQLite, logs, or tool output. A server restart clears sessions and expires pending plans.
 
 ## Tools
 
 | Tool | CLI shortcut | Scope | Purpose |
 | --- | --- | --- | --- |
 | `steam_session_status` | `status` | authenticated | Show user, linked Steam id, session and QR login state |
-| `steam_login_start` | `login-start` | authenticated | Start QR login; returns a QR image |
+| `steam_login_start` | `login-start` | authenticated | Start QR login; save PNG with `--qr-out <path>` in CLI |
 | `steam_login_status` | `login-status` | authenticated | Poll QR login state |
 | `steam_login_cancel` | `login-cancel` | authenticated | Cancel a pending QR login |
 | `steam_attach_session` | `attach` | authenticated | Attach a community cookie session |
@@ -103,7 +104,7 @@ Sessions live only in process memory and are never written to SQLite, logs, or t
 | `steam_price_history` | `history` | authenticated | Median sale series and volume |
 | `steam_trade_history` | `trades` | authenticated | Signed-in market history with filters |
 | `steam_my_listings` | `listings` | authenticated | Current active listings |
-| `steam_fee_calculate` | `fee` | authenticated | Local fee estimate (no session needed) |
+| `steam_fee_calculate` | `fee` | none (CLI) / authenticated (MCP) | Local fee estimate |
 | `steam_sell_plan` | `sell-plan` | authenticated | Group marketable inventory with current prices |
 | `steam_prepare_listing` | `prepare-listing` | `trade` | Prepare a sell plan using live fees |
 | `steam_prepare_update` | `prepare-update` | `trade` | Prepare a price-change plan |
@@ -121,50 +122,27 @@ Plans expire after five minutes. `verified` means the listing was found in Steam
 `bun run admin` manages users, tokens, and Steam ID links only:
 
 ```sh
-mise exec -- bun run admin -- user create --name alice --scope read,trade --token-out /path/to/token
-mise exec -- bun run admin -- user list
-mise exec -- bun run admin -- user link-steam <user-id> --steam-id <steam-id>
-mise exec -- bun run admin -- user unlink-steam <user-id>
-mise exec -- bun run admin -- token create --user <user-id> --scope read --token-out /path/to/token
-mise exec -- bun run admin -- token list --user <user-id>
-mise exec -- bun run admin -- token revoke <token-id>
+bun run admin -- user create --name alice --scope read,trade --token-out /path/to/token
+bun run admin -- user list
+bun run admin -- user link-steam <user-id> --steam-id <steam-id>
+bun run admin -- user unlink-steam <user-id>
+bun run admin -- token create --user <user-id> --scope read --token-out /path/to/token
+bun run admin -- token list --user <user-id>
+bun run admin -- token revoke <token-id>
 ```
 
 ## Security model
 
 - Default binding is `127.0.0.1`. For remote multi-user access, put TLS and access control in front.
-- Tokens are stored as SHA-256 hashes; grant `trade` scope only to agents/scripts that should prepare or execute market actions.
+- Tokens are stored as SHA-256 hashes; grant `trade` scope only to callers that should prepare or execute market actions.
 - Steam session cookies remain strictly in memory and are never persisted or echoed in errors.
 - Steam Guard / Mobile confirmation remains Steam's own final human check when requested.
 
 ## Development
 
 ```sh
-mise exec -- bun run check   # TypeScript
-mise exec -- bun test        # unit + MCP HTTP + CLI tests
-```
-
-## Repository layout
-
-```
-src/
-  index.ts             HTTP / stdio server entrypoint
-  cli.ts               thin CLI client over the shared MCP HTTP server
-  config.ts            environment configuration
-  app.ts               app wiring (DB, users, sessions, logins)
-  auth/users.ts        users, hashed tokens, scopes, Steam-id links
-  storage/database.ts  SQLite schema and opening
-  domain/plans.ts      per-user plan store and recovery
-  domain/sessions.ts   per-user Steam session manager
-  domain/logins.ts     per-user QR login manager
-  domain/trades.ts     prepare/execute/recheck/reconcile
-  steam/               Steam HTTP, market parsing, fees, cookies, login
-  mcp/                 MCP server/tool registration, HTTP and stdio transports
-scripts/
-  admin.ts             user/token CLI
-  migrate-legacy.ts    one-way legacy plan migration
-tests/                 TypeScript tests (auth, cookie, plans, MCP HTTP, CLI)
-docs/                  architecture and tool reference
+bun run check   # TypeScript
+bun test        # unit + MCP HTTP + CLI tests
 ```
 
 See [docs/architecture.md](docs/architecture.md) and [docs/tools.md](docs/tools.md).

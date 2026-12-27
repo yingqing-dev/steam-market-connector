@@ -59,8 +59,6 @@ The server exposes no resources or prompts; tools are the interface. Every tool 
 - `tokens(id, user_id, token_hash UNIQUE, scopes, label, created_at, last_used_at, revoked_at)`
 - `trade_plans(id, user_id, payload, status, created_at, expires_at, updated_at)`
 
-`scripts/migrate-legacy.ts` imports the old single-user `trade_plans` rows into a specified user. Legacy `review` rows are mapped to `expired`.
-
 ## CLI decision
 
 The admin CLI exists because users and tokens need an out-of-band bootstrap and token rotation. For trading and market queries, `src/cli.ts` is a thin client that talks to the **exact same MCP HTTP endpoint** using the official `@modelcontextprotocol/sdk` client and the same Bearer token. It duplicates zero business logic, so CLI callers (humans, scripts, and unmounted mid-session agents) share the exact same auth, scopes, session management, fee checks, plan expiry, duplicate-write protection, and audit path as MCP clients.

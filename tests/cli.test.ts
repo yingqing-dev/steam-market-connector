@@ -1,15 +1,23 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { App } from "../src/app";
-import { parseCliArgs, runCli } from "../src/cli";
+import { parseCliArgs, runCli, saveQrImage } from "../src/cli";
 import type { Config } from "../src/config";
 import { startHttpServer } from "../src/mcp/http";
 
 test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
-  const fee = parseCliArgs(["fee", "555"], { STEAM_CONNECTOR_TOKEN: "tok" });
-  expect(fee.kind).toBe("call");
+  const fee = parseCliArgs(["fee", "555"], {});
+  expect(fee.kind).toBe("local-fee");
   expect(fee.toolName).toBe("steam_fee_calculate");
   expect(fee.args).toEqual({ buyerPaysCents: 555 });
-  expect(fee.token).toBe("tok");
+
+  const remoteFee = parseCliArgs(["fee", "555", "--url", "http://127.0.0.1:9999/mcp"], {
+    STEAM_CONNECTOR_TOKEN: "tok",
+  });
+  expect(remoteFee.kind).toBe("call");
+  expect(remoteFee.token).toBe("tok");
 
   const list = parseCliArgs(
     [
@@ -23,10 +31,9 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
       "--asset-ids",
       "11, 22",
     ],
-    { STEAM_MCP_TOKEN: "legacy-tok" },
+    { STEAM_CONNECTOR_TOKEN: "tok" },
   );
   expect(list.toolName).toBe("steam_prepare_listing");
-  expect(list.token).toBe("legacy-tok");
   expect(list.args).toEqual({
     marketHashName: "Recoil Case",
     quantity: 3,
@@ -39,6 +46,32 @@ test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   });
   expect(raw.toolName).toBe("steam_fee_calculate");
   expect(raw.args).toEqual({ buyerPaysCents: 100 });
+});
+
+test("fee runs completely offline without server or token", async () => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runCli(["fee", "555"], {
+    env: {},
+    stdout: (s) => out.push(s),
+    stderr: (s) => err.push(s),
+  });
+  expect(code).toBe(0);
+  expect(err).toEqual([]);
+  expect(JSON.parse(out.join("\n"))).toMatchObject({ sellerReceivesCents: 483, exact: true });
+});
+
+test("saveQrImage writes base64 PNG to disk", () => {
+  const dir = mkdtempSync(join(tmpdir(), "steam-qr-"));
+  const target = join(dir, "login.png");
+  try {
+    const payload = Buffer.from("fake-png-bytes").toString("base64");
+    const saved = saveQrImage([{ type: "image", mimeType: "image/png", data: payload }], target);
+    expect(saved).toBe(target);
+    expect(readFileSync(target).toString("utf8")).toBe("fake-png-bytes");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI runs against the live shared MCP HTTP server", async () => {
