@@ -106,11 +106,13 @@ test("saveQrImage writes base64 PNG and renderQrAscii produces terminal QR", asy
 
 test("formatTable renders readable tables for inventory, listings, trades, and plans", () => {
   const inv = formatTable("steam_inventory", [
-    { assetId: "12345", market_hash_name: "Recoil Case", marketable: true },
+    { assetId: "12345", market_hash_name: "Recoil Case", marketable: 1 },
+    { assetId: "12346", market_hash_name: "Locked Case", marketable: 0 },
   ]);
   expect(inv).toContain("ASSET_ID");
   expect(inv).toContain("Recoil Case");
   expect(inv).toContain("yes");
+  expect(inv).toContain("no");
 
   const listings = formatTable("steam_my_listings", {
     rows: [{ listingId: "99", name: "Recoil Case", buyerPaysCents: 185 }],

@@ -66,7 +66,7 @@ const POSITIONAL_MAP: Record<string, string> = {
 };
 
 export interface ParsedCli {
-  kind: "help" | "tools" | "call" | "local-fee" | "doctor";
+  kind: "help" | "tools" | "call" | "local-fee" | "doctor" | "login-wait";
   url: string;
   explicitUrl: boolean;
   token?: string;
@@ -75,6 +75,7 @@ export interface ParsedCli {
   qrOut?: string;
   qrAscii?: boolean;
   table?: boolean;
+  timeoutSeconds?: number;
 }
 
 function kebabToCamel(key: string): string {
@@ -206,6 +207,13 @@ export function parseCliArgs(
     return { kind: "doctor", url, explicitUrl, token: resolvedToken, table, args: {} };
   }
 
+  if (command === "login-wait") {
+    const rawTimeout = typeof flags.timeout === "number" ? flags.timeout : Number(flags.timeout ?? 130);
+    const timeoutSeconds =
+      Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.min(rawTimeout, 300) : 130;
+    return { kind: "login-wait", url, explicitUrl, token: resolvedToken, timeoutSeconds, args: {} };
+  }
+
   if (command === "tools") {
     return { kind: "tools", url, explicitUrl, token: resolvedToken, table, args: {} };
   }
@@ -286,11 +294,35 @@ export async function renderQrAscii(qrUrl: string): Promise<string> {
   return await QRCode.toString(qrUrl, { type: "terminal", small: true });
 }
 
+function displayWidth(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    // Wide CJK / fullwidth glyphs occupy 2 terminal columns.
+    w +=
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe10 && code <= 0xfe6f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6)
+        ? 2
+        : 1;
+  }
+  return w;
+}
+
+function padDisplay(text: string, width: number): string {
+  return text + " ".repeat(Math.max(0, width - displayWidth(text)));
+}
+
 function renderGrid(headers: string[], rows: string[][]): string {
   const widths = headers.map((h, i) =>
-    Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)),
+    Math.max(displayWidth(h), ...rows.map((r) => displayWidth(r[i] ?? ""))),
   );
-  const pad = (cells: string[]) => cells.map((c, i) => (c ?? "").padEnd(widths[i]!)).join("  ");
+  const pad = (cells: string[]) =>
+    cells.map((c, i) => padDisplay(c ?? "", widths[i]!)).join("  ");
   const sep = widths.map((w) => "-".repeat(w)).join("  ");
   return [pad(headers), sep, ...rows.map(pad)].join("\n");
 }
@@ -315,7 +347,11 @@ export function formatTable(toolName: string, data: unknown): string {
       return [
         str(r.assetId ?? r.assetid),
         str(r.market_hash_name ?? r.marketHashName ?? r.name),
-        r.marketable === true ? "yes" : r.marketable === false ? "no" : "-",
+        r.marketable === true || r.marketable === 1
+          ? "yes"
+          : r.marketable === false || r.marketable === 0
+            ? "no"
+            : "-",
       ];
     });
     return renderGrid(["ASSET_ID", "ITEM", "MARKETABLE"], rows);
@@ -532,7 +568,8 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   call <tool> [j]  Call any MCP tool directly by name
   status           Show user, linked Steam id, session and QR login state
   login-start      Start Steam Mobile QR login (supports --qr-out <path> and --qr-ascii)
-  login-status     Poll QR login state
+  login-status     Poll QR login state once
+  login-wait       Poll QR login state until authenticated/failed/expired (--timeout 130)
   login-cancel     Cancel pending QR login
   attach           Attach community cookie (--cookie <header>)
   logout           Clear in-memory session and expire pending plans
@@ -627,6 +664,34 @@ export async function runCli(
 
   try {
     await client.connect(transport);
+    if (parsed.kind === "login-wait") {
+      const deadline = Date.now() + (parsed.timeoutSeconds ?? 130) * 1000;
+      let lastQrUrl: string | undefined;
+      while (Date.now() < deadline) {
+        const res = await client.callTool({ name: "steam_login_status", arguments: {} });
+        const content = Array.isArray(res.content) ? res.content : [];
+        const textItem = content.find((c: { type?: string; text?: string }) => c.type === "text");
+        const data = JSON.parse(textItem?.text ?? "{}") as {
+          login?: { status?: string; qrUrl?: string; error?: string };
+        };
+        const status = data.login?.status;
+        if (data.login?.qrUrl && data.login.qrUrl !== lastQrUrl) {
+          lastQrUrl = data.login.qrUrl;
+          err(`qrUrl: ${lastQrUrl}`);
+        }
+        if (status === "authenticated") {
+          out(JSON.stringify(data, null, 2));
+          return 0;
+        }
+        if (status === "failed" || status === "expired" || status === "idle") {
+          err(textItem?.text ?? `login ended with status: ${status}`);
+          return 1;
+        }
+        await Bun.sleep(2000);
+      }
+      err("Timed out waiting for Steam QR login confirmation.");
+      return 1;
+    }
     if (parsed.kind === "tools") {
       const result = await client.listTools();
       const tools = result.tools.map((t) => ({
