@@ -35,5 +35,6 @@ try {
   if ((e as { code?: string })?.code !== "ENOENT") throw e;
 }
 
-symlinkSync(skillSource, skillTarget);
-console.log(`Linked skill: ${skillTarget} -> ${skillSource}`);
+const linkType = process.platform === "win32" ? "junction" : "dir";
+symlinkSync(skillSource, skillTarget, linkType);
+console.log(`Linked skill: ${skillTarget} -> ${skillSource} (${linkType})`);

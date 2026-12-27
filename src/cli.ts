@@ -9,7 +9,6 @@ import { estimate } from "./steam/fees";
 import { VERSION } from "./version";
 
 const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
-const DEFAULT_TOKEN_RELATIVE = [".config", "steam-market-connector", "token"] as const;
 const INTEGER_KEYS = new Set([
   "appId",
   "currency",
@@ -109,8 +108,8 @@ function coerceValue(camelKey: string, value: string): unknown {
 export function defaultTokenPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
-  const home = env.HOME ?? homedir();
-  return join(home, ...DEFAULT_TOKEN_RELATIVE);
+  const configBase = env.XDG_CONFIG_HOME || join(env.HOME ?? homedir(), ".config");
+  return join(configBase, "steam-market-connector", "token");
 }
 
 export function resolveToken(

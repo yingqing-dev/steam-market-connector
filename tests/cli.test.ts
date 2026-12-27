@@ -3,9 +3,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { App } from "../src/app";
-import { formatTable, parseCliArgs, renderQrAscii, runCli, runDoctor, saveQrImage } from "../src/cli";
+import {
+  defaultTokenPath,
+  formatTable,
+  parseCliArgs,
+  renderQrAscii,
+  runCli,
+  runDoctor,
+  saveQrImage,
+} from "../src/cli";
 import type { Config } from "../src/config";
 import { startHttpServer } from "../src/mcp/http";
+
+test("defaultTokenPath honors XDG_CONFIG_HOME and falls back to HOME/.config", () => {
+  expect(defaultTokenPath({ XDG_CONFIG_HOME: "/custom/cfg", HOME: "/home/u" })).toBe(
+    "/custom/cfg/steam-market-connector/token",
+  );
+  expect(defaultTokenPath({ HOME: "/home/u" })).toBe(
+    "/home/u/.config/steam-market-connector/token",
+  );
+});
 
 test("parseCliArgs maps shortcuts, coercion, and json merging", () => {
   const fee = parseCliArgs(["fee", "555"], {});
