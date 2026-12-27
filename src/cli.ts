@@ -154,7 +154,8 @@ export function parseCliArgs(
   const userCfg = loadUserConfig(env);
   let url = env.STEAM_CONNECTOR_URL ?? userCfg.url ?? DEFAULT_URL;
   let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL || userCfg.url);
-  let local = env.STEAM_CONNECTOR_LOCAL === "1" || userCfg.local === true;
+  // Default CLI to direct in-process execution unless a server URL is explicitly configured.
+  let local = env.STEAM_CONNECTOR_LOCAL === "1" || userCfg.local === true || !explicitUrl;
   let proxy = env.STEAM_CONNECTOR_PROXY
     ? validateProxyUrl(env.STEAM_CONNECTOR_PROXY)
     : userCfg.proxy;
@@ -201,6 +202,7 @@ export function parseCliArgs(
       if (arg === "--url") {
         url = next;
         explicitUrl = true;
+        local = false;
       } else if (arg === "--token") {
         token = next;
       } else if (arg === "--proxy") {
