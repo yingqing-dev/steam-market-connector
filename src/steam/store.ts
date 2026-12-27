@@ -1,11 +1,6 @@
-export interface StoreGameItem {
-  id: number;
-  name: string;
-  currency?: string;
-  priceCents?: number;
-  priceFormatted?: string;
-  storeUrl: string;
-}
+import { PublicSteamClient, type StoreGameItem } from "./public-client";
+
+export type { StoreGameItem };
 
 export interface AccountHistoryRow {
   date: string;
@@ -18,50 +13,13 @@ export interface AccountHistoryRow {
 const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-/** Search Steam Store game prices via the official public JSON API (no login needed). */
+/** Search Steam Store game prices via PublicSteamClient (official public JSON API). */
 export async function searchStoreGames(
   term: string,
   options: { cc?: string; language?: string; limit?: number } = {},
   http: typeof fetch = fetch,
 ): Promise<StoreGameItem[]> {
-  const q = term.trim();
-  if (!q) throw new Error("Search term cannot be empty");
-  const cc = options.cc ?? "CN";
-  const lang = options.language ?? "schinese";
-  const limit = Math.max(1, Math.min(options.limit ?? 10, 25));
-  const url =
-    `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}` +
-    `&l=${encodeURIComponent(lang)}&cc=${encodeURIComponent(cc)}`;
-  const res = await http(url, {
-    headers: { "accept-encoding": "identity" },
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) throw new Error(`Steam storesearch HTTP ${res.status}`);
-  const data = (await res.json()) as {
-    items?: Array<{
-      id: number;
-      name: string;
-      price?: { currency?: string; final?: number };
-    }>;
-  };
-  return (data.items ?? []).slice(0, limit).map((item) => {
-    const cents = typeof item.price?.final === "number" ? item.price.final : undefined;
-    const currency = item.price?.currency;
-    const sym = currency === "CNY" ? "¥" : currency === "USD" ? "$" : "";
-    return {
-      id: item.id,
-      name: item.name,
-      currency,
-      priceCents: cents,
-      priceFormatted:
-        cents !== undefined
-          ? cents === 0
-            ? "Free"
-            : `${sym}${(cents / 100).toFixed(2)}`
-          : undefined,
-      storeUrl: `https://store.steampowered.com/app/${item.id}/`,
-    };
-  });
+  return new PublicSteamClient(http).searchGames(term, options);
 }
 
 function stripTags(s: string): string {

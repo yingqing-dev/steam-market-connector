@@ -3,7 +3,8 @@ import * as z from "zod/v4";
 import type { App } from "../app";
 import type { Auth } from "../auth/users";
 import { fetchTradeOffers, fetchWalletBalance } from "../steam/account";
-import { fetchAccountHistory, searchStoreGames } from "../steam/store";
+import { PublicSteamClient } from "../steam/public-client";
+import { fetchAccountHistory } from "../steam/store";
 import { completeSessionId, parseCommunitySession } from "../steam/cookie";
 import { estimate } from "../steam/fees";
 import { filterItems, id, integer, label } from "../steam/validation";
@@ -334,10 +335,89 @@ export function buildServer(app: App, auth: Auth): McpServer {
       const res = await app.cache.getOrFetch(
         `game_price:${cc}:${limit}:${search.toLowerCase()}`,
         10 * 60_000,
-        () => searchStoreGames(search, { cc, limit }),
+        () => new PublicSteamClient().searchGames(search, { cc, limit }),
         { fresh: a.fresh === true },
       );
       return text({ rows: res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_game_details",
+    {
+      title: "Steam game details",
+      description:
+        "Read Steam Store game details, discount percent, developer, and price via the official public appdetails JSON API (no login required, cached 10m).",
+      inputSchema: {
+        appId: z.number().int().min(1),
+        cc: z.string().min(2).max(4).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const aid = integer(a.appId, "appId");
+      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const res = await app.cache.getOrFetch(
+        `game_details:${cc}:${aid}`,
+        10 * 60_000,
+        () => new PublicSteamClient().getGameDetails(aid, { cc }),
+        { fresh: a.fresh === true },
+      );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_featured",
+    {
+      title: "Steam featured specials and top sellers",
+      description:
+        "Read Steam Store featured specials or top sellers via the official public featuredcategories JSON API (no login required, cached 10m).",
+      inputSchema: {
+        category: z.enum(["specials", "top_sellers"]).optional(),
+        cc: z.string().min(2).max(4).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const category = a.category === "top_sellers" ? "top_sellers" : "specials";
+      const cc = typeof a.cc === "string" && a.cc.trim() ? a.cc.trim().toUpperCase() : "CN";
+      const res = await app.cache.getOrFetch(
+        `featured:${cc}:${category}`,
+        10 * 60_000,
+        () => new PublicSteamClient().getFeatured({ cc, category }),
+        { fresh: a.fresh === true },
+      );
+      return text({ category, rows: res.value, cached: res.cached, cachedAt: res.cachedAt });
+    },
+  );
+
+  server.registerTool(
+    "steam_player_count",
+    {
+      title: "Steam live player count",
+      description:
+        "Read live concurrent player count for a Steam app via the official public Web API (no login required, cached 60s).",
+      inputSchema: {
+        appId: z.number().int().min(1),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const aid = integer(a.appId, "appId");
+      const res = await app.cache.getOrFetch(
+        `player_count:${aid}`,
+        60_000,
+        () => new PublicSteamClient().getPlayerCount(aid),
+        { fresh: a.fresh === true },
+      );
+      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
     },
   );
 

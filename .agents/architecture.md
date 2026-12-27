@@ -5,5 +5,7 @@
 - **入口层**：`src/index.ts`（HTTP / stdio Server）、`src/cli.ts`（薄 CLI 客户端，经 MCP HTTP 调同一核心；`fee` / `doctor` 可离线直跑）。
 - **核心装配**：`src/app.ts`（`UserStore`、`SessionManager`、`LoginManager`、`PlanStore`）。
 - **存储层**：Bun 自带 SQLite（`src/storage/database.ts`），包含 `users`、`tokens`、`trade_plans` 与可选加密会话表 `encrypted_sessions`（`src/storage/session-vault.ts`）。
-- **Steam 适配**：`src/steam/`（`accept-encoding: identity` 防 429、`marketKey` 回查匹配、毫秒级 `QueryMyHistory` 解析）。
+- **Steam 适配（双 Client 边界）**：
+  - **公开 Client**：`src/steam/public-client.ts`（`PublicSteamClient`，免登录、零 Cookie：`storesearch`、`appdetails`、`featuredcategories`、`GetNumberOfCurrentPlayers`）。**不需要登录态的查询优先走这里。**
+  - **账号 Client**：`src/steam/direct.ts`（`DirectMarket`，携带登录态：`inventory`、盘口直查、挂单、改价、撤单、对账，含 `accept-encoding: identity` 防 429 与 `marketKey` 回查匹配）。
 - **运维脚本**：`scripts/admin.ts`（用户/Token/Steam ID）、`scripts/install-local.ts`（`bun run link` 双挂 CLI 与 Skill）。

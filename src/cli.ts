@@ -10,7 +10,7 @@ import { App } from "./app";
 import { loadConfig } from "./config";
 import { buildServer } from "./mcp/server";
 import { estimate, suggestValidPrices } from "./steam/fees";
-import { searchStoreGames } from "./steam/store";
+import { PublicSteamClient } from "./steam/public-client";
 import {
   configDir,
   configFilePath,
@@ -54,6 +54,9 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
   balance: "steam_wallet_balance",
   "trade-offers": "steam_trade_offers",
   "game-price": "steam_game_price",
+  "game-details": "steam_game_details",
+  featured: "steam_featured",
+  players: "steam_player_count",
   "account-history": "steam_account_history",
   fee: "steam_fee_calculate",
   "sell-plan": "steam_sell_plan",
@@ -81,6 +84,8 @@ const POSITIONAL_MAP: Record<string, string> = {
   "prepare-update": "listingId",
   "prepare-cancel": "listingId",
   "game-price": "search",
+  "game-details": "appId",
+  players: "appId",
 };
 
 export interface ParsedCli {
@@ -523,6 +528,21 @@ export function formatTable(toolName: string, data: unknown): string {
     return renderGrid(["EVENT", "DATE", "ITEM", "NET"], rows);
   }
 
+  if (toolName === "steam_featured") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no featured items)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      return [
+        str(r.id),
+        str(r.name),
+        str(r.priceFormatted, "-"),
+        typeof r.discountPercent === "number" && r.discountPercent > 0 ? `-${r.discountPercent}%` : "-",
+      ];
+    });
+    return renderGrid(["APP_ID", "GAME", "PRICE", "DISCOUNT"], rows);
+  }
+
   if (toolName === "steam_game_price") {
     const list = Array.isArray(obj?.rows) ? obj.rows : [];
     if (list.length === 0) return "(no games found)";
@@ -752,7 +772,10 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   listings         Current active listings (--page)
   balance          Steam wallet cash balance (cached 60s; pass --fresh to bypass)
   trade-offers     Peer-to-peer trade offer history (--search, --fresh, --table)
-  game-price <q>   Search Steam Store game prices (public JSON API, cached 10m)
+  game-price <q>   Search Steam Store game prices (public JSON API, no login)
+  game-details <id> Read game details, discount %, publisher (public JSON API, no login)
+  featured         List Steam specials / top sellers (--category specials|top_sellers, no login)
+  players <appId>  Live concurrent player count (public JSON API, no login)
   account-history  Steam wallet purchase ledger (cached 5m; --limit, --fresh, --table)
   batch-list       Prepare & execute multiple listings serially in one process (--market-hash-name, --prices 333,336, --delay-ms 1500)
   sell-plan        Group marketable inventory with current prices (--limit, --currency)
@@ -848,24 +871,59 @@ export async function runCli(
     }
   }
 
-  // Public Steam Store search needs no login or token when running locally.
-  if (parsed.kind === "call" && parsed.toolName === "steam_game_price" && !parsed.explicitUrl) {
-    const q = typeof parsed.args.search === "string" ? parsed.args.search : "";
-    if (!q.trim()) {
-      err("Usage: steam-market game-price <search-term> [--cc CN] [--limit 10] [--table]");
-      return 1;
-    }
+  // Public Steam Store / Web API commands need no login or token when running locally.
+  if (
+    parsed.kind === "call" &&
+    !parsed.explicitUrl &&
+    (parsed.toolName === "steam_game_price" ||
+      parsed.toolName === "steam_game_details" ||
+      parsed.toolName === "steam_featured" ||
+      parsed.toolName === "steam_player_count")
+  ) {
+    const pub = new PublicSteamClient(io.fetch);
     try {
-      const rows = await searchStoreGames(
-        q,
-        {
+      if (parsed.toolName === "steam_game_price") {
+        const q = typeof parsed.args.search === "string" ? parsed.args.search : "";
+        if (!q.trim()) {
+          err("Usage: steam-market game-price <search-term> [--cc CN] [--limit 10] [--table]");
+          return 1;
+        }
+        const rows = await pub.searchGames(q, {
           cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
           limit: typeof parsed.args.limit === "number" ? parsed.args.limit : undefined,
-        },
-        io.fetch,
-      );
-      const data = { rows };
-      out(parsed.table ? formatTable("steam_game_price", data) : JSON.stringify(data, null, 2));
+        });
+        const data = { rows };
+        out(parsed.table ? formatTable("steam_game_price", data) : JSON.stringify(data, null, 2));
+        return 0;
+      }
+      if (parsed.toolName === "steam_game_details") {
+        const aid = Number(parsed.args.appId);
+        if (!Number.isSafeInteger(aid) || aid < 1) {
+          err("Usage: steam-market game-details <appId> [--cc CN]");
+          return 1;
+        }
+        const data = await pub.getGameDetails(aid, {
+          cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
+        });
+        out(JSON.stringify(data, null, 2));
+        return 0;
+      }
+      if (parsed.toolName === "steam_featured") {
+        const category = parsed.args.category === "top_sellers" ? "top_sellers" : "specials";
+        const rows = await pub.getFeatured({
+          cc: typeof parsed.args.cc === "string" ? parsed.args.cc : undefined,
+          category,
+        });
+        const data = { category, rows };
+        out(parsed.table ? formatTable("steam_featured", data) : JSON.stringify(data, null, 2));
+        return 0;
+      }
+      const aid = Number(parsed.args.appId);
+      if (!Number.isSafeInteger(aid) || aid < 1) {
+        err("Usage: steam-market players <appId>");
+        return 1;
+      }
+      out(JSON.stringify(await pub.getPlayerCount(aid), null, 2));
       return 0;
     } catch (e) {
       err(formatNetworkError(e, { url: parsed.url, proxy: parsed.proxy, local: true }));
