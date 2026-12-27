@@ -52,6 +52,7 @@ jobs:
     permissions:
       contents: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: bun-darwin-arm64
@@ -88,8 +89,12 @@ jobs:
           TARGET: ${{ matrix.target }}
           NAME: ${{ matrix.name }}
         run: |
-          actual=$(bun -p '"bun-" + process.platform + "-" + process.arch')
-          test "$actual" = "$TARGET"
+          bun -e '
+            const os = process.platform === "win32" ? "windows" : process.platform;
+            const actual = `bun-${os}-${process.arch}`;
+            console.log("Native runner:", actual);
+            if (actual !== process.env.TARGET) throw new Error(`Expected ${process.env.TARGET}, got ${actual}`);
+          '
           bun run build:aot
           binary=dist/steam-market
           if [[ -f "$binary.exe" ]]; then binary="$binary.exe"; fi
