@@ -760,9 +760,10 @@ export async function runCli(
 
   try {
     if (parsed.local) {
+      const baseEnv = io.env ?? (process.env as Record<string, string | undefined>);
       const effectiveEnv = parsed.sessionKey
-        ? { ...io.env, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
-        : io.env;
+        ? { ...baseEnv, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
+        : baseEnv;
       const config = loadConfig(effectiveEnv);
       localApp = new App(config);
       const auth = localApp.users.authenticate(parsed.token);
