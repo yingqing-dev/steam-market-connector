@@ -1,6 +1,6 @@
 # Steam Market Connector
 
-Current version: **0.1.0** · License: [MIT](LICENSE)
+Current version: **0.1.1** · License: [MIT](LICENSE)
 
 Bun-based, multi-user **Steam Community Market AI Connector**. One clean core engine exposes both **MCP** and **CLI** interfaces with scoped Bearer tokens, isolated in-memory Steam sessions, and audited trade plans.
 

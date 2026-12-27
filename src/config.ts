@@ -13,7 +13,7 @@ export function loadConfig(env: Record<string, string | undefined> = Bun.env as 
     throw new Error("Invalid STEAM_MCP_PORT");
   return {
     name: "steam-market-connector",
-    version: "0.1.0",
+    version: "0.1.1",
     host: env.STEAM_MCP_HOST ?? "127.0.0.1",
     port,
     dbPath: env.STEAM_MCP_DB ?? "data/steam-market.sqlite",

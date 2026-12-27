@@ -453,7 +453,7 @@ export async function runDoctor(
 
   // 4. Session status (only when server + token are available)
   if (serverUp && parsed.token) {
-    const client = new Client({ name: "steam-market-connector-doctor", version: "0.1.0" });
+    const client = new Client({ name: "steam-market-connector-doctor", version: "0.1.1" });
     const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
       requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
     });
@@ -620,7 +620,7 @@ export async function runCli(
     return 1;
   }
 
-  const client = new Client({ name: "steam-market-connector-cli", version: "0.1.0" });
+  const client = new Client({ name: "steam-market-connector-cli", version: "0.1.1" });
   const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
     requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
   });
