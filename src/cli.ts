@@ -10,6 +10,14 @@ import { App } from "./app";
 import { loadConfig } from "./config";
 import { buildServer } from "./mcp/server";
 import { estimate } from "./steam/fees";
+import {
+  configDir,
+  configFilePath,
+  formatNetworkError,
+  loadUserConfig,
+  redactProxy,
+  validateProxyUrl,
+} from "./user-config";
 import { VERSION } from "./version";
 
 const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
@@ -75,6 +83,8 @@ export interface ParsedCli {
   explicitUrl: boolean;
   local: boolean;
   token?: string;
+  proxy?: string;
+  sessionKey?: string;
   toolName?: string;
   args: Record<string, unknown>;
   qrOut?: string;
@@ -115,8 +125,7 @@ function coerceValue(camelKey: string, value: string): unknown {
 export function defaultTokenPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
-  const configBase = env.XDG_CONFIG_HOME || join(env.HOME ?? homedir(), ".config");
-  return join(configBase, "steam-market-connector", "token");
+  return join(configDir(env), "token");
 }
 
 export function resolveToken(
@@ -140,9 +149,14 @@ export function parseCliArgs(
   argv: string[],
   env: Record<string, string | undefined> = process.env,
 ): ParsedCli {
-  let url = env.STEAM_CONNECTOR_URL ?? DEFAULT_URL;
-  let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL);
-  let local = env.STEAM_CONNECTOR_LOCAL === "1";
+  const userCfg = loadUserConfig(env);
+  let url = env.STEAM_CONNECTOR_URL ?? userCfg.url ?? DEFAULT_URL;
+  let explicitUrl = Boolean(env.STEAM_CONNECTOR_URL || userCfg.url);
+  let local = env.STEAM_CONNECTOR_LOCAL === "1" || userCfg.local === true;
+  let proxy = env.STEAM_CONNECTOR_PROXY
+    ? validateProxyUrl(env.STEAM_CONNECTOR_PROXY)
+    : userCfg.proxy;
+  const sessionKey = env.STEAM_CONNECTOR_SESSION_KEY ?? userCfg.sessionKey;
   let token: string | undefined;
   let qrOut: string | undefined;
   let qrAscii = false;
@@ -155,7 +169,7 @@ export function parseCliArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help" || arg === "help") {
-      return { kind: "help", url, explicitUrl, local, args: {} };
+      return { kind: "help", url, explicitUrl, local, proxy, sessionKey, args: {} };
     }
     if (arg === "--local") {
       local = true;
@@ -173,7 +187,13 @@ export function parseCliArgs(
       qrAscii = true;
       continue;
     }
-    if (arg === "--url" || arg === "--token" || arg === "--json" || arg === "--qr-out") {
+    if (
+      arg === "--url" ||
+      arg === "--token" ||
+      arg === "--proxy" ||
+      arg === "--json" ||
+      arg === "--qr-out"
+    ) {
       const next = argv[++i];
       if (next === undefined) throw new Error(`Missing value for ${arg}`);
       if (arg === "--url") {
@@ -181,6 +201,8 @@ export function parseCliArgs(
         explicitUrl = true;
       } else if (arg === "--token") {
         token = next;
+      } else if (arg === "--proxy") {
+        proxy = validateProxyUrl(next);
       } else if (arg === "--qr-out") {
         qrOut = next;
       } else {
@@ -220,7 +242,17 @@ export function parseCliArgs(
   const resolvedToken = resolveToken(token, env);
 
   if (command === "doctor") {
-    return { kind: "doctor", url, explicitUrl, local, token: resolvedToken, table, args: {} };
+    return {
+      kind: "doctor",
+      url,
+      explicitUrl,
+      local,
+      proxy,
+      sessionKey,
+      token: resolvedToken,
+      table,
+      args: {},
+    };
   }
 
   if (command === "login-wait") {
@@ -232,6 +264,8 @@ export function parseCliArgs(
       url,
       explicitUrl,
       local,
+      proxy,
+      sessionKey,
       token: resolvedToken,
       timeoutSeconds,
       args: {},
@@ -239,7 +273,17 @@ export function parseCliArgs(
   }
 
   if (command === "tools") {
-    return { kind: "tools", url, explicitUrl, local, token: resolvedToken, table, args: {} };
+    return {
+      kind: "tools",
+      url,
+      explicitUrl,
+      local,
+      proxy,
+      sessionKey,
+      token: resolvedToken,
+      table,
+      args: {},
+    };
   }
 
   if (command === "call") {
@@ -258,6 +302,8 @@ export function parseCliArgs(
       url,
       explicitUrl,
       local,
+      proxy,
+      sessionKey,
       token: resolvedToken,
       toolName,
       qrOut,
@@ -301,6 +347,8 @@ export function parseCliArgs(
     url,
     explicitUrl,
     local,
+    proxy,
+    sessionKey,
     token: resolvedToken,
     toolName,
     qrOut,
@@ -556,7 +604,15 @@ export async function runDoctor(
     }
   }
 
-  // 5. Direct network check to Steam Community Market
+  // 5. Direct / proxied network check to Steam Community Market
+  const proxyInfo = parsed.proxy ? `via ${redactProxy(parsed.proxy)}` : "direct (no proxy)";
+  checks.push({
+    name: "proxy",
+    ok: true,
+    detail: parsed.proxy
+      ? `${redactProxy(parsed.proxy)} (from --proxy / STEAM_CONNECTOR_PROXY / ${configFilePath(env)})`
+      : `disabled (default; set "proxy" in ${configFilePath(env)} or pass --proxy)`,
+  });
   try {
     const res = await fetchFn("https://steamcommunity.com/market/", {
       method: "HEAD",
@@ -565,13 +621,13 @@ export async function runDoctor(
     checks.push({
       name: "steam_network",
       ok: res.status >= 200 && res.status < 500,
-      detail: `steamcommunity.com/market HTTP ${res.status}`,
+      detail: `steamcommunity.com/market HTTP ${res.status} [${proxyInfo}]`,
     });
   } catch (e) {
     checks.push({
       name: "steam_network",
       ok: false,
-      detail: `unreachable (${e instanceof Error ? e.message : String(e)}) — proxy is normally required in mainland China`,
+      detail: `unreachable ${proxyInfo} (${e instanceof Error ? e.message : String(e)}) — configure "proxy" in config.json or pass --proxy`,
     });
   }
 
@@ -587,6 +643,7 @@ Usage:
 Global options:
   --url <url>      Server MCP endpoint (default: ${DEFAULT_URL}, env: STEAM_CONNECTOR_URL)
   --local          Run in-process via InMemoryTransport (no port, no background server; env: STEAM_CONNECTOR_LOCAL=1)
+  --proxy <url>    Pin HTTP/HTTPS proxy for Steam requests only (default: off; env: STEAM_CONNECTOR_PROXY, or config.json)
   --token <token>  Bearer token (env: STEAM_CONNECTOR_TOKEN, or ~/.config/steam-market-connector/token)
   --json <object>  Pass raw JSON arguments merged with flags
   --table          Print compact table output (inventory, listings, trades, pending, plan, doctor)
@@ -650,6 +707,12 @@ export async function runCli(
     return 0;
   }
 
+  if (parsed.proxy) {
+    // Scope proxy strictly to this CLI process (Bun fetch honors HTTP_PROXY / HTTPS_PROXY).
+    process.env.HTTP_PROXY = parsed.proxy;
+    process.env.HTTPS_PROXY = parsed.proxy;
+  }
+
   if (parsed.kind === "doctor") {
     const report = await runDoctor(parsed, io.env, io.fetch);
     if (parsed.table) {
@@ -697,7 +760,10 @@ export async function runCli(
 
   try {
     if (parsed.local) {
-      const config = loadConfig(io.env);
+      const effectiveEnv = parsed.sessionKey
+        ? { ...io.env, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
+        : io.env;
+      const config = loadConfig(effectiveEnv);
       localApp = new App(config);
       const auth = localApp.users.authenticate(parsed.token);
       if (!auth) {
@@ -832,6 +898,27 @@ export async function runCli(
           const ascii = await renderQrAscii(data.qrUrl);
           err(ascii.trimEnd());
         }
+        if (parsed.wait && parsed.toolName === "steam_login_start") {
+          const deadline = Date.now() + (parsed.timeoutSeconds ?? 130) * 1000;
+          while (Date.now() < deadline) {
+            await Bun.sleep(2000);
+            const res = await client.callTool({ name: "steam_login_status", arguments: {} });
+            const c = Array.isArray(res.content) ? res.content : [];
+            const ti = c.find((x: { type?: string; text?: string }) => x.type === "text");
+            const st = JSON.parse(ti?.text ?? "{}") as { login?: { status?: string } };
+            const s = st.login?.status;
+            if (s === "authenticated") {
+              out(JSON.stringify(st, null, 2));
+              return 0;
+            }
+            if (s === "failed" || s === "expired" || s === "idle") {
+              err(ti?.text ?? `login ended with status: ${s}`);
+              return 1;
+            }
+          }
+          err("Timed out waiting for Steam QR login confirmation.");
+          return 1;
+        }
       } catch {
         out(textItem.text);
       }
@@ -840,14 +927,7 @@ export async function runCli(
     out(JSON.stringify(savedQr ? { qrImagePath: savedQr } : result, null, 2));
     return 0;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (/ECONNREFUSED|Unable to connect|fetch failed/i.test(msg)) {
-      err(
-        `Cannot reach server at ${parsed.url}. Start it first with "bun run start" (or pass --url). CLI mode does not auto-start a daemon.`,
-      );
-    } else {
-      err(msg);
-    }
+    err(formatNetworkError(e, { url: parsed.url, proxy: parsed.proxy, local: parsed.local }));
     return 1;
   } finally {
     await client.close().catch(() => {});
