@@ -14,13 +14,8 @@ export function openDatabase(path: string) {
 
 export function initSchema(db: Database) {
   const legacy = db.query("PRAGMA table_info(trade_plans)").all() as { name: string }[];
-  if (
-    legacy.length &&
-    !legacy.some((c) => c.name === "user_id")
-  )
-    throw new Error(
-      "Legacy database detected. Run `bun run migrate -- --from old.sqlite --to new.sqlite --user-id <id>` first.",
-    );
+  if (legacy.length && !legacy.some((c) => c.name === "user_id"))
+    throw new Error("Incompatible database schema: trade_plans is missing user_id.");
   db.run(`
     CREATE TABLE IF NOT EXISTS users(
       id TEXT PRIMARY KEY,
@@ -48,6 +43,15 @@ export function initSchema(db: Database) {
       status TEXT NOT NULL,
       created_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS encrypted_sessions(
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      ciphertext TEXT NOT NULL,
+      iv TEXT NOT NULL,
+      auth_tag TEXT NOT NULL,
+      mode TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`);
   db.run("CREATE INDEX IF NOT EXISTS idx_trade_plans_user ON trade_plans(user_id, status)");

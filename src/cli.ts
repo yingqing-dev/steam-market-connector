@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import QRCode from "qrcode";
 import { estimate } from "./steam/fees";
+import { VERSION } from "./version";
 
 const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
 const DEFAULT_TOKEN_RELATIVE = [".config", "steam-market-connector", "token"] as const;
@@ -453,7 +454,7 @@ export async function runDoctor(
 
   // 4. Session status (only when server + token are available)
   if (serverUp && parsed.token) {
-    const client = new Client({ name: "steam-market-connector-doctor", version: "0.1.1" });
+    const client = new Client({ name: "steam-market-connector-doctor", version: VERSION });
     const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
       requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
     });
@@ -620,7 +621,7 @@ export async function runCli(
     return 1;
   }
 
-  const client = new Client({ name: "steam-market-connector-cli", version: "0.1.1" });
+  const client = new Client({ name: "steam-market-connector-cli", version: VERSION });
   const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
     requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
   });

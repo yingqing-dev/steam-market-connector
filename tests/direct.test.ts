@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { DirectMarket } from "./direct";
-import { communityIdentity } from "./login";
+import { DirectMarket } from "../src/steam/direct";
+import { communityIdentity } from "../src/steam/login";
 import {
   onlineQuote,
   parseBook,
@@ -8,11 +8,11 @@ import {
   parseHistory,
   parseListing,
   resultOf,
-} from "./market";
-import type { Quote } from "./types";
-import { openDatabase } from "../storage/database";
-import { UserStore } from "../auth/users";
-import { PlanStore } from "../domain/plans";
+} from "../src/steam/market";
+import type { Quote } from "../src/steam/types";
+import { openDatabase } from "../src/storage/database";
+import { UserStore } from "../src/auth/users";
+import { PlanStore } from "../src/domain/plans";
 const steamId = "76561199123456789";
 const session = { steamId, cookie: "steamLoginSecure=fake; sessionid=test" };
 const q: Quote = {

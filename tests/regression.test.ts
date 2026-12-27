@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { calculateFees, estimate } from "./fees";
-import { Trades } from "../domain/trades";
-import { openDatabase } from "../storage/database";
-import { UserStore } from "../auth/users";
-import { PlanStore } from "../domain/plans";
-import type { MarketTransport } from "./types";
-import { SteamClient } from "./client";
+import { calculateFees, estimate } from "../src/steam/fees";
+import { Trades } from "../src/domain/trades";
+import { openDatabase } from "../src/storage/database";
+import { UserStore } from "../src/auth/users";
+import { PlanStore } from "../src/domain/plans";
+import type { MarketTransport } from "../src/steam/types";
+import { SteamClient } from "../src/steam/client";
 
 function testStore() {
   const db = openDatabase(":memory:");

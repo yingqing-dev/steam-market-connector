@@ -9,7 +9,7 @@ const config = loadConfig();
 const app = new App(config);
 
 if (args.includes("--help")) {
-  console.log(`steam-market-mcp
+  console.log(`steam-market-connector
 
 Usage:
   bun run src/index.ts [--http] [--stdio]
@@ -18,7 +18,8 @@ Environment:
   STEAM_MCP_HOST=127.0.0.1
   STEAM_MCP_PORT=8787
   STEAM_MCP_DB=data/steam-market.sqlite
-  STEAM_MCP_TOKEN=<token>   (required for --stdio)
+  STEAM_CONNECTOR_SESSION_KEY=<secret>  (optional: enable AES-256-GCM session persistence)
+  STEAM_MCP_TOKEN=<token>               (required for --stdio)
 
 Multi-user HTTP:
   POST /mcp with Authorization: Bearer <token>
@@ -30,10 +31,15 @@ Multi-user HTTP:
     console.error("STEAM_MCP_TOKEN is required for stdio mode");
     process.exit(1);
   }
+  await app.sessions.restorePersisted();
   await startStdioServer(app, token);
 } else {
+  const { restored, dropped } = await app.sessions.restorePersisted();
+  if (restored || dropped) {
+    console.log(`steam-market-connector restored ${restored} persisted session(s), dropped ${dropped}`);
+  }
   const server = startHttpServer(app);
   console.log(
-    `steam-market-mcp HTTP listening on http://${server.hostname}:${server.port}/mcp`,
+    `steam-market-connector HTTP listening on http://${server.hostname}:${server.port}/mcp`,
   );
 }

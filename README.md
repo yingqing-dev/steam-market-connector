@@ -1,6 +1,6 @@
 # Steam Market Connector
 
-Current version: **0.1.1** · License: [MIT](LICENSE)
+Current version: **0.1.2** · License: [MIT](LICENSE)
 
 Bun-based, multi-user **Steam Community Market AI Connector**. One clean core engine exposes both **MCP** and **CLI** interfaces with scoped Bearer tokens, isolated in-memory Steam sessions, and audited trade plans.
 
@@ -25,8 +25,8 @@ Most users only need **one** of these three modes — they share the same core l
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 
-# Optional: install the global 'steam-market' command
-bun link
+# Optional: install the global 'steam-market' command AND symlink the Agent Skill into ~/.agents/skills/
+bun run link
 # Note: `bun link` points to this directory's code (re-running it in another
 # clone/worktree overwrites the link), while the Bun version at runtime comes
 # from whichever directory you invoke `steam-market` from (`#!/usr/bin/env bun`).
@@ -140,7 +140,7 @@ bun run admin -- token revoke <token-id>
 
 - Default binding is `127.0.0.1`. For remote multi-user access, put TLS and access control in front.
 - Tokens are stored as SHA-256 hashes; grant `trade` scope only to callers that should prepare or execute market actions.
-- Steam session cookies remain strictly in memory and are never persisted or echoed in errors.
+- Steam session cookies remain strictly in memory by default and are never logged or echoed in errors. To opt into encrypted persistence across restarts using the existing SQLite database, set `STEAM_CONNECTOR_SESSION_KEY` (AES-256-GCM); logging out immediately deletes the stored ciphertext.
 - Steam Guard / Mobile confirmation remains Steam's own final human check when requested.
 
 ## Development

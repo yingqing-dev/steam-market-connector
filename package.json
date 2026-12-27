@@ -1,6 +1,6 @@
 {
   "name": "steam-market-connector",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "bin": {
@@ -11,6 +11,7 @@
     "start": "bun src/index.ts",
     "stdio": "bun src/index.ts --stdio",
     "cli": "bun src/cli.ts",
+    "link": "bun scripts/install-local.ts",
     "admin": "bun scripts/admin.ts",
     "check": "bunx tsc --noEmit",
     "test": "bun test"

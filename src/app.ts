@@ -15,7 +15,7 @@ export class App {
   constructor(readonly config: Config) {
     this.db = openDatabase(config.dbPath);
     this.users = new UserStore(this.db);
-    this.sessions = new SessionManager(this.users, this.db);
+    this.sessions = new SessionManager(this.users, this.db, config.sessionKey);
     this.logins = new LoginManager(this.sessions);
     // Never replay an interrupted write; old pending intent needs a fresh session.
     recoverInterruptedAll(this.db);

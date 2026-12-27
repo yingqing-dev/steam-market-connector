@@ -1,10 +1,10 @@
 import { test, expect } from "bun:test";
-import { SteamClient } from "./steam/client";
-import { openDatabase } from "./storage/database";
-import { UserStore } from "./auth/users";
-import { PlanStore, recoverInterruptedAll } from "./domain/plans";
-import { Trades } from "./domain/trades";
-import type { MarketTransport, Quote, Outcome } from "./steam/types";
+import { SteamClient } from "../src/steam/client";
+import { openDatabase } from "../src/storage/database";
+import { UserStore } from "../src/auth/users";
+import { PlanStore, recoverInterruptedAll } from "../src/domain/plans";
+import { Trades } from "../src/domain/trades";
+import type { MarketTransport, Quote, Outcome } from "../src/steam/types";
 
 function setup() {
   const steamId = "76561199123456789";

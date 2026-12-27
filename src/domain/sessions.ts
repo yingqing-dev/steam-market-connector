@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { UserStore } from "../auth/users";
+import { SessionVault } from "../storage/session-vault";
 import { DirectMarket } from "../steam/direct";
 import { SteamClient } from "../steam/client";
 import type { Identity } from "../steam/login";
@@ -15,11 +16,15 @@ export type SteamSession = {
 
 export class SessionManager {
   private sessions = new Map<string, SteamSession>();
+  readonly vault: SessionVault;
 
   constructor(
     private readonly users: UserStore,
     private readonly db: Database,
-  ) {}
+    sessionKey?: string,
+  ) {
+    this.vault = new SessionVault(db, sessionKey);
+  }
 
   get(userId: string): SteamSession | undefined {
     return this.sessions.get(userId);
@@ -67,15 +72,33 @@ export class SessionManager {
       attachedAt: new Date().toISOString(),
     };
     this.sessions.set(userId, session);
+    this.vault.save(userId, identity.steamId, identity.cookie, mode);
     // Old unexecuted intent from before this session should not run.
     new PlanStore(this.db, userId).invalidatePending();
     return session;
+  }
+
+  async restorePersisted(): Promise<{ restored: number; dropped: number }> {
+    if (!this.vault.enabled) return { restored: 0, dropped: 0 };
+    let restored = 0;
+    let dropped = 0;
+    for (const entry of this.vault.listAll()) {
+      try {
+        await this.attach(entry.userId, { steamId: entry.steamId, cookie: entry.cookie }, entry.mode);
+        restored++;
+      } catch {
+        this.vault.remove(entry.userId);
+        dropped++;
+      }
+    }
+    return { restored, dropped };
   }
 
   logout(userId: string): void {
     const session = this.sessions.get(userId);
     if (session) session.market.logout();
     this.sessions.delete(userId);
+    this.vault.remove(userId);
     new PlanStore(this.db, userId).invalidatePending();
   }
 
