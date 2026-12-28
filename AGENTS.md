@@ -12,3 +12,11 @@
   - `docs/tools.md` 与 `skills/steam-market-connector/SKILL.md` 面向干活的 Agent 与查参数的开发者，放完整命令、参数与工作流规则。
   - `AGENTS.md` 与 `.agents/` 面向改代码的 Agent，放架构边界与工程规范。
 - 提交前执行 `bun run check` 与 `bun test`，如实报告验证结果与未覆盖范围。
+
+## 默认发版流程
+
+用户说「发版」或「发布新版本」时，除非另有明确要求，默认授权执行以下完整流程，包括**本次新版本的 Mac AOT 同名覆盖**，无需另行确认。手动试跑和修改历史版本不在此授权范围内。
+
+1. 按[开发与验证](.agents/rules/development.md)更新版本并完成检查，提交推送代码和 `vX.Y.Z` 标签。等 GitHub Actions 在 Ubuntu 上交叉编译 macOS ARM64、Windows x64、Linux x64 和 Linux ARM64，确认 CI、Release 和镜像推送成功，记录覆盖前的附件名、下载地址和摘要。
+2. 在用户这台 Apple Silicon Mac 上执行 `bun run release:mac vX.Y.Z --upload`（使用本次实际标签），从同一标签原生编译 AOT，仅同名替换 `steam-market-darwin-arm64` 和 `steam-market-darwin-arm64.sha256`。详见[发布与部署](.agents/rules/release.md)。
+3. 核对下载地址不变、其他平台摘要不变、无临时附件残留。从公开下载链接取回 Mac 程序和校验文件，验证 SHA-256、与本机产物逐字节一致，并运行离线 `fee 555` 测试。若本机不可用或覆盖、验证失败，明确报告已完成和待完成的步骤，不把云端发布成功当作完整发版成功。
