@@ -5,7 +5,7 @@ import type {
   SteamPrice,
 } from "./types";
 
-import { id, integer, label, errorText } from "./validation";
+import { RateLimit, id, integer, label, errorText } from "./validation";
 const community = "https://steamcommunity.com";
 
 export type SteamClientOptions = {
@@ -59,9 +59,7 @@ export class SteamClient {
         const retryAt =
           Number.isFinite(until) && until > now ? until : now + 60000;
         if (url.includes("/market/priceoverview/")) this.nextPriceAt = retryAt;
-        throw new Error(
-          "Steam HTTP 429, retry in " + Math.ceil((retryAt - now) / 1000) + "s",
-        );
+        throw new RateLimit(retryAt);
       }
       if (response.status < 500 || attempt >= 2) return response;
       await Bun.sleep(500 * 2 ** attempt);
@@ -151,6 +149,7 @@ export class SteamClient {
     appId: number,
     marketHashName: string,
     currency = 23,
+    fresh = false,
   ): Promise<SteamPrice> {
     integer(appId, "appId");
     label(marketHashName);
@@ -163,12 +162,9 @@ export class SteamClient {
     const url = this.baseUrl + "/market/priceoverview/?" + params;
     const job = this.priceQueue.then(async () => {
       const cached = this.prices.get(url);
-      if (cached && cached.expires > Date.now()) return cached.price;
+      if (!fresh && cached && cached.expires > Date.now()) return cached.price;
       const delay = this.nextPriceAt - Date.now();
-      if (delay > 1000)
-        throw new Error(
-          "Steam HTTP 429, retry in " + Math.ceil(delay / 1000) + "s",
-        );
+      if (delay > 1000) throw new RateLimit(this.nextPriceAt);
       if (delay > 0) await Bun.sleep(delay);
       this.nextPriceAt = Date.now() + 1000;
       // Steam returns 429 to priceoverview when Bun's default

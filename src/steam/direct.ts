@@ -6,7 +6,7 @@ import type {
   InventoryResponse,
 } from "./types";
 import type { Identity } from "./login";
-import { id, label, integer } from "./validation";
+import { RateLimit, id, label, integer } from "./validation";
 import { sessionIdFromCookie } from "./cookie";
 import {
   obj,
@@ -22,6 +22,7 @@ const origin = "https://steamcommunity.com";
 const actions = "/market/actions";
 type Result<K extends keyof MarketCalls> = MarketCalls[K][1];
 
+export class LoginRequired extends Error {}
 export class DirectMarket implements MarketTransport {
   #session?: Identity;
   #pool?: Bun.FetchSession;
@@ -123,19 +124,22 @@ export class DirectMarket implements MarketTransport {
             : Date.parse(val);
         this.#blockedUntil =
           Number.isFinite(until) && until > now ? until : now + 60000;
-        throw Error(
-          "Steam HTTP 429, retry in " +
-            Math.ceil((this.#blockedUntil - now) / 1000) +
-            "s",
-        );
+        throw new RateLimit(this.#blockedUntil);
       }
       if (
+        (r.status >= 300 &&
+          r.status < 400 &&
+          /^https:\/\/login\.steampowered\.com\/jwt\/refresh(?:[?/]|$)/i.test(
+            r.headers.get("location") ?? "",
+          )) ||
         r.status === 401 ||
         r.status === 403 ||
         /\/login(?:[/?]|$)/i.test(r.headers.get("location") ?? "")
       ) {
         if (session) this.logout();
-        throw Error("Steam authentication rejected; login required");
+        throw new LoginRequired(
+          "Steam authentication rejected; login required",
+        );
       }
       if (!write && r.status >= 500 && attempt === 0) {
         await Bun.sleep(500);
@@ -182,6 +186,7 @@ export class DirectMarket implements MarketTransport {
     if (this.#session !== s) throw Error("Session changed");
     if (!account || account !== s.steamId) {
       this.logout();
+      if (!account) throw new LoginRequired("Steam login required");
       throw Error("Steam account mismatch or expired login");
     }
     return { steamId: account };

@@ -13,6 +13,15 @@ Common defaults and types:
 - `buyerPaysCents`: buyer's exact total per unit in fen (555 = ¥5.55).
 - `planId`: id returned by a `steam_prepare_*` call.
 
+## Local login
+
+The CLI uses in-process MCP by default. Use `--url` for a running HTTP service. Keep the same working directory or set `STEAM_MCP_DB` to an absolute database path (default `data/steam-market.sqlite`).
+
+1. Configure persistence before local QR login. Key precedence is `STEAM_CONNECTOR_SESSION_KEY`, then `sessionKey` in config.json, then an existing `session.key` beside config.json (default `~/.config/steam-market-connector/`, owner-only 0600 on Unix, no symlinks). Keep the key private and stable. Server and stdio only use the environment key. Without a key, sessions live only in memory.
+2. Run `steam-market login-start --wait --qr-ascii` and scan with Steam Mobile. Local polling must stay in the same process. Use `steam-market status` in a second process to check recovery.
+3. Run `steam-market doctor --table` to distinguish network reachability from market HTTP status. Local checks run against a database snapshot. A successful diagnostic refresh does not persist changes.
+4. Account commands try to renew rejected sessions using the encrypted QR refresh token and verify the Steam ID before saving. Older and manually attached sessions may need a new QR login. Retry transient failures later. Check the key before replacing unreadable credentials. `steam-market logout` removes saved credentials. Never replay a trade to test recovery.
+
 ## Session tools
 
 | Tool | Inputs | Notes |
@@ -31,7 +40,8 @@ Common defaults and types:
 | `steam_inventory` | `steamId`, `appId`, `contextId`, `assetId`, `marketHashName`, `search` |
 | `steam_item_price` | same filter fields + `currency` |
 | `steam_order_book` | same filter fields + `itemNameId`, `currency` |
-| `steam_price_history` | same filter fields |
+| `steam_price_history` | filter fields + `fresh`, `summary` |
+| `steam_market_analysis` | filter fields + `currency`, `fresh`, `mine`, `targetPriceCents` |
 | `steam_trade_history` | filter fields + `page`, `event`, `marketKey` |
 | `steam_my_listings` | `page` |
 | `steam_fee_calculate` | `buyerPaysCents`, `steamRate`, `publisherRate`, `minimum`, `increment` |
@@ -40,6 +50,18 @@ Common defaults and types:
 `steam_trade_history` filters apply only to the requested page. `marketKey` looks like `730/Fever Case`. Recognized event values are `sold`, `bought`, `listed`, `cancelled` and `unknown`. A `sold` event can include the net `amountCents` and `currency`; a bought event may not expose its purchase amount.
 
 `steam_item_price` reports the public price overview and the order book separately. A 429 on one is not converted into a zero price; the error is returned in `priceError` or `bookError`. The order book currency can differ from the requested currency if the session is not in CNY.
+
+### Market analysis
+
+- `steam-market price "Fracture Case"` accepts an exact name with a connector token even without Steam login. Asset resolution needs login. Missing overview fields trigger authenticated history fallback when available. Original price and book fields retain their own units.
+- `steam-market history "Fracture Case" --summary` returns 1, 6, 24, 168 and 720 hour windows. Omit the flag for full JSON.
+- `steam-market analyze "Fracture Case" --mine --target-price-cents 340 --table` compares a target and all matching active listings across pages. Omit --mine to skip personal records. Omit --table for sources, timestamps and detailed metrics. Requires read scope. No order is submitted.
+
+Windows end at the last completed UTC hour at data acquisition. The open hour appears as partialHour. Older daily buckets are included only when fully contained. Coverage counts observed hours. Incomplete totals are observed subtotals. Volume comparisons require complete adjacent windows and a positive denominator. Prices are in wallet units. Low, high, change and range use nonzero-volume bucket medians. weightedMedianEstimate is their volume-weighted mean, not a trade-level VWAP.
+
+Book prices use minor units. Spread percentage uses lowest ask. Ask depth sums quantities up to 1%, 3%, 5% and 10% above it. Positions distinguish strictly cheaper quantity (below) from same-price quantity (same). belowTo24hPct divides cheaper volume by complete 24-hour turnover, without forecasting execution time. Currency mismatch disables price comparisons.
+
+Check quality.sources for individual status, cache time and retryAt. An unavailable listings source means positions may be incomplete. Public prices and direct books cache for 60s, history for 30 minutes. --fresh skips data caches but honors 429 cooldowns. All sources failing returns an error.
 
 ## Trade tools
 

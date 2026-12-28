@@ -1,3 +1,4 @@
+import { summarize } from "../domain/market-analysis";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { App } from "../app";
@@ -73,13 +74,16 @@ export function buildServer(app: App, auth: Auth): McpServer {
     version: app.config.version,
   });
   const userId = auth.user.id;
-  const requireSession = () => app.sessions.require(userId);
+  const requireSession = async () => {
+    await app.sessions.ensure(userId);
+    return app.sessions.require(userId);
+  };
   const assertTrade = () => {
     if (!auth.scopes.has("trade"))
       throw new Error("This token does not have trade scope");
   };
-  const inventory = (a: Args) => {
-    const session = requireSession();
+  const inventory = async (a: Args) => {
+    const session = await requireSession();
     const steamId =
       a.steamId == null ? session.steamId : id(a.steamId, "steamId");
     return session.client.getInventory(steamId, appId(a), contextId(a));
@@ -115,6 +119,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       inputSchema: {},
     },
     async () => {
+      await app.sessions.ensure(userId);
       const status = app.sessions.status(userId);
       return text({
         user: { id: auth.user.id, name: auth.user.name },
@@ -242,33 +247,56 @@ export function buildServer(app: App, auth: Auth): McpServer {
     async (raw) => text(filterItems(await inventory(raw as Args), raw as Args)),
   );
 
+  const marketQuery = async (a: Args, analysis = false) => {
+    const name = await resolveMarketName(a);
+    await app.sessions.ensure(userId);
+    const session = app.sessions.get(userId);
+    return text(
+      await app.market.query({
+        appId: appId(a),
+        marketHashName: name,
+        currency: currency(a),
+        session: session?.market.connected ? session : undefined,
+        fresh: a.fresh === true,
+        analysis,
+        mine: a.mine === true,
+        targetPriceCents:
+          a.targetPriceCents === undefined
+            ? undefined
+            : integer(a.targetPriceCents, "targetPriceCents"),
+      }),
+    );
+  };
+  const marketFilter = {
+    ...filter,
+    currency: z.number().int().positive().optional(),
+    fresh: z.boolean().optional(),
+  };
   server.registerTool(
     "steam_item_price",
     {
       title: "Steam item price",
       description:
-        "Read the public price overview and the direct order book (cached 60s in SQLite unless fresh=true). Supply an exact marketHashName or assetId.",
+        "Read public prices and available order book. Missing overview fields trigger authenticated history fallback.",
+      inputSchema: marketFilter,
+      annotations: readAnnotations,
+    },
+    async (raw) => marketQuery(raw),
+  );
+  server.registerTool(
+    "steam_market_analysis",
+    {
+      title: "Steam market analysis",
+      description:
+        "Read volume windows, price trends, book depth and optional personal listing positions. No trades.",
       inputSchema: {
-        ...filter,
-        currency: z.number().int().min(1).optional(),
-        fresh: z.boolean().optional(),
+        ...marketFilter,
+        mine: z.boolean().optional(),
+        targetPriceCents: z.number().int().positive().optional(),
       },
       annotations: readAnnotations,
     },
-    async (raw) => {
-      const a = raw as Args;
-      const session = requireSession();
-      const name = await resolveMarketName(a);
-      const cur = currency(a);
-      const aid = appId(a);
-      const res = await app.cache.getOrFetch(
-        `item_price:${aid}:${cur}:${name}`,
-        60_000,
-        () => session.client.overview(aid, name, cur),
-        { fresh: a.fresh === true },
-      );
-      return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
-    },
+    async (raw) => marketQuery(raw, true),
   );
 
   server.registerTool(
@@ -287,7 +315,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      const session = requireSession();
+      const session = await requireSession();
       if (a.itemNameId !== undefined) {
         const nid = id(a.itemNameId, "itemNameId");
         const cur = currency(a);
@@ -307,12 +335,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
         throw new Error("Direct order book reports the Steam session currency");
       const name = await resolveMarketName(a);
       const aid = appId(a);
-      const res = await app.cache.getOrFetch(
-        `order_book:${aid}:${name}`,
-        60_000,
-        () => session.market.call("book", { appId: aid, marketHashName: name }),
-        { fresh: a.fresh === true },
-      );
+      const res = await app.market.book(session, aid, name, a.fresh === true);
       return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
     },
   );
@@ -323,20 +346,31 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam price history",
       description:
         "Read Steam's median sale price series and volume for a market item (cached 30m in SQLite unless fresh=true).",
-      inputSchema: { ...filter, fresh: z.boolean().optional() },
+      inputSchema: {
+        ...filter,
+        summary: z.boolean().optional(),
+        fresh: z.boolean().optional(),
+      },
       annotations: readAnnotations,
     },
     async (raw) => {
       const a = raw as Args;
-      const session = requireSession();
+      const session = await requireSession();
       const name = await resolveMarketName(a);
       const aid = appId(a);
-      const res = await app.cache.getOrFetch(
-        `price_history:${aid}:${name}`,
-        30 * 60_000,
-        () => session.client.priceHistory(aid, name),
-        { fresh: a.fresh === true },
+      const res = await app.market.history(
+        session,
+        aid,
+        name,
+        a.fresh === true,
       );
+      if (a.summary === true)
+        return text({
+          currency: res.value.currency,
+          ...summarize(res.value.points, Date.parse(res.cachedAt)),
+          cached: res.cached,
+          cachedAt: res.cachedAt,
+        });
       return text({ ...res.value, cached: res.cached, cachedAt: res.cachedAt });
     },
   );
@@ -482,6 +516,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
+      await requireSession();
       const cookie = app.sessions.internalStoreCookie(userId);
       const limit = a.limit == null ? 25 : integer(a.limit, "limit", 100);
       const res = await app.cache.getOrFetch(
@@ -510,6 +545,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
+      await requireSession();
       const cookie = app.sessions.internalCookie(userId);
       const res = await app.cache.getOrFetch(
         `wallet_balance:${userId}`,
@@ -535,6 +571,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
+      await requireSession();
       const cookie = app.sessions.internalCookie(userId);
       const search = a.search == null ? undefined : label(a.search, "search");
       const res = await app.cache.getOrFetch(
@@ -570,7 +607,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      const session = requireSession();
+      const session = await requireSession();
       const data = await session.market.call("history", { page: page(a) });
       if (a.steamId != null && id(a.steamId, "steamId") !== data.steamId)
         throw new Error("Wrong account");
@@ -624,7 +661,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       annotations: readAnnotations,
     },
     async (raw) => {
-      const session = requireSession();
+      const session = await requireSession();
       return text(await session.client.getMyListings(page(raw as Args)));
     },
   );
@@ -674,7 +711,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
-      const session = requireSession();
+      const session = await requireSession();
       const groups = new Map<string, string[]>();
       for (const item of filterItems(await inventory(a), a)) {
         if (item.marketable !== 1 || !item.market_hash_name) continue;
@@ -691,11 +728,12 @@ export function buildServer(app: App, auth: Auth): McpServer {
         try {
           items.push({
             ...group,
-            ...(await session.client.overview(
-              appId(a),
+            ...(await app.market.query({
+              session,
+              appId: appId(a),
               marketHashName,
-              currency(a),
-            )),
+              currency: currency(a),
+            })),
           });
         } catch (error) {
           items.push({
@@ -726,6 +764,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       assertTrade();
+      await requireSession();
       return text(await app.trades(userId).prepare(raw as Args, "sell"));
     },
   );
@@ -741,6 +780,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       assertTrade();
+      await requireSession();
       return text(await app.trades(userId).prepare(raw as Args, "update"));
     },
   );
@@ -756,6 +796,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       assertTrade();
+      await requireSession();
       return text(await app.trades(userId).prepare(raw as Args, "cancel"));
     },
   );
@@ -771,6 +812,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       assertTrade();
+      await requireSession();
       const a = raw as Args;
       return text(await app.trades(userId).execute(label(a.planId, "planId")));
     },
@@ -786,6 +828,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       assertTrade();
+      await requireSession();
       const a = raw as Args;
       return text(app.trades(userId).dismiss(label(a.planId, "planId")));
     },
@@ -831,6 +874,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     },
     async (raw) => {
       const a = raw as Args;
+      await requireSession();
       return text(
         await app.trades(userId).reconcile(label(a.planId, "planId")),
       );

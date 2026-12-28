@@ -5,13 +5,13 @@
 [![Bun 1.5+](https://img.shields.io/badge/bun-1.5%2B-black.svg)](https://bun.sh)
 [![Docker GHCR](https://img.shields.io/badge/docker-ghcr.io-2496ED.svg)](https://github.com/yingqing-dev/steam-market-connector/pkgs/container/steam-market-connector)
 
-当前版本：**0.1.17** · 开源协议：[MIT](LICENSE)
+当前版本：**0.1.18** · 开源协议：[MIT](LICENSE)
 
 把 **Steam 社区市场与商店** 接入你的终端和 AI 助手。一个核心引擎，同时提供 **默认本地直跑的 CLI** 与 **多用户 MCP 服务（HTTP / stdio）**，让你和 AI 能安全地查价、挂单、改价、撤单、核对成交、以及搜游戏折扣。
 
 ## 它能帮你做什么
 
-- **行情与走势**：实时盘口、价格概览、历史成交曲线（30 天内逐小时，更早逐日），内置 SQLite 缓存防限流。
+- **行情与走势**：实时盘口、价格概览、历史成交曲线（30 天内逐小时，更早逐日），概览限流时可用盘口和历史数据补充。支持成交量环比、盘口深度和个人挂单位置分析。
 - **挂单管理**：两段式安全上架（本地零网络拦截 Steam 舍入空隙价）、批量阶梯挂单、原生改价、撤单、手机确认后自动对账。
 - **账户与来源**：查询钱包余额、在售列表、市场成交历史、玩家间交易报价来源（区分“市场买入”和“平台交割/赠送”）。
 - **商店公开数据（免登录）**：搜游戏价格、查游戏详情与折扣率、浏览当前特惠/热销榜、查实时在线人数。
@@ -35,7 +35,7 @@
 ## 为什么敢放心用
 
 - **双 Client 边界清晰**：不需要登录态的公开商店查询一律走 `PublicSteamClient`（零 Cookie），只有账号操作走 `DirectMarket`。
-- **凭证安全**：Token 仅保存 SHA-256 哈希；Steam 会话默认只驻留内存，也可显式设置 `STEAM_CONNECTOR_SESSION_KEY` 启用现有 SQLite 中的 AES-256-GCM 加密持久化。
+- **凭证安全**：Token 仅保存 SHA-256 哈希；Steam 会话默认只驻留内存，配置密钥后使用 SQLite 加密保存并自动尝试续期。详见[本地登录](docs/tools.md#local-login)。
 - **不盲目乱写**：写操作前本地复核价格与库存，绝不自动重试；`verified` 仅代表已在售，**不混淆为已成交**；Steam 手机令牌仍是最终人工确认。
 - **对 Steam 友好**：公共行情多用户共享缓存，私人账本按用户严格隔离；支持在 `~/.config/steam-market-connector/config.json` 中按需锁定代理（默认不代理）。
 

@@ -7,6 +7,7 @@ export interface CacheResult<T> {
 }
 
 export class MarketCache {
+  private readonly flights = new Map<string, Promise<CacheResult<unknown>>>();
   constructor(private readonly db: Database) {}
 
   get<T>(key: string): CacheResult<T> | undefined {
@@ -64,8 +65,13 @@ export class MarketCache {
       const hit = this.get<T>(key);
       if (hit) return hit;
     }
-    const freshVal = await fetcher();
-    return this.set(key, freshVal, ttlMs);
+    const pending = this.flights.get(key);
+    if (pending) return pending as Promise<CacheResult<T>>;
+    const work = fetcher()
+      .then((value) => this.set(key, value, ttlMs))
+      .finally(() => this.flights.delete(key));
+    this.flights.set(key, work);
+    return work;
   }
 
   pruneExpired(): number {

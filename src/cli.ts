@@ -5,6 +5,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import QRCode from "qrcode";
+import { Database } from "bun:sqlite";
+import { UserStore } from "./auth/users";
+import { SessionManager } from "./domain/sessions";
 import { App } from "./app";
 import { loadConfig } from "./config";
 import { buildServer } from "./mcp/server";
@@ -14,6 +17,7 @@ import {
   configDir,
   configFilePath,
   formatNetworkError,
+  localSessionKey,
   loadUserConfig,
   redactProxy,
   validateProxyUrl,
@@ -27,6 +31,7 @@ const INTEGER_KEYS = new Set([
   "page",
   "limit",
   "quantity",
+  "targetPriceCents",
   "buyerPaysCents",
   "minimum",
   "increment",
@@ -41,6 +46,7 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
   attach: "steam_attach_session",
   logout: "steam_logout",
   inventory: "steam_inventory",
+  analyze: "steam_market_analysis",
   price: "steam_item_price",
   book: "steam_order_book",
   "order-book": "steam_order_book",
@@ -70,6 +76,7 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
 };
 
 const POSITIONAL_MAP: Record<string, string> = {
+  analyze: "marketHashName",
   price: "marketHashName",
   book: "marketHashName",
   "order-book": "marketHashName",
@@ -519,6 +526,78 @@ export function formatTable(toolName: string, data: unknown): string {
       ? (data as Record<string, unknown>)
       : undefined;
 
+  if (toolName === "steam_market_analysis" && obj) {
+    const quote = obj.quote as Record<string, unknown> | undefined;
+    const history = obj.history as
+      { windows: Record<string, unknown>[]; currency: string } | undefined;
+    const positions = obj.positions as Record<string, unknown>[];
+    const lines = [
+      str(obj.marketHashName) +
+        "  " +
+        str((obj.quality as Record<string, unknown>).status),
+      "Book (" +
+        str(quote?.currency) +
+        " minor units) bid " +
+        str(quote?.highestBidCents) +
+        "  ask " +
+        str(quote?.lowestAskCents) +
+        "  spread " +
+        str(quote?.spreadCents),
+    ];
+    const sources = (
+      obj.quality as {
+        sources: Record<string, { status: string; error?: string }>;
+      }
+    ).sources;
+    for (const [key, source] of Object.entries(sources))
+      if (source.status !== "available")
+        lines.push(key + " " + source.status + " " + (source.error ?? ""));
+    if (obj.currencyWarning) lines.push(str(obj.currencyWarning));
+    if (history)
+      lines.push(
+        "History (" + history.currency + ")",
+        renderGrid(
+          [
+            "HOURS",
+            "VOL",
+            "PREV",
+            "VOL Δ%",
+            "COVER %",
+            "LOW",
+            "HIGH",
+            "CHANGE %",
+          ],
+          history.windows.map((w) =>
+            [
+              "hours",
+              "volume",
+              "previousVolume",
+              "volumeChangePct",
+              "coveragePct",
+              "lowMedian",
+              "highMedian",
+              "changePct",
+            ].map((k) => str(w[k])),
+          ),
+        ),
+      );
+    if (positions.length)
+      lines.push(
+        renderGrid(
+          ["TARGET (minor)", "PREMIUM %", "BELOW", "SAME", "BELOW / 24H %"],
+          positions.map((t) =>
+            [
+              "targetPriceCents",
+              "premiumPct",
+              "below",
+              "same",
+              "belowTo24hPct",
+            ].map((k) => str(t[k])),
+          ),
+        ),
+      );
+    return lines.join("\n");
+  }
   if (toolName === "steam_inventory" && Array.isArray(data)) {
     if (data.length === 0) return "(empty inventory)";
     const rows = data.map((item) => {
@@ -697,82 +776,155 @@ export async function runDoctor(
     });
   }
 
-  // 3. Server /health reachability
-  const healthUrl = new URL("/health", parsed.url).toString();
-  let serverUp = false;
-  try {
-    const res = await fetchFn(healthUrl, { signal: AbortSignal.timeout(2500) });
-    const body = (await res.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    serverUp = res.ok;
-    checks.push({
-      name: "server",
-      ok: res.ok,
-      detail: res.ok
-        ? `${healthUrl} ok (version=${str(body.version)})`
-        : `${healthUrl} HTTP ${res.status}`,
-    });
-  } catch (e) {
-    checks.push({
-      name: "server",
-      ok: false,
-      detail: `unreachable (${e instanceof Error ? e.message : String(e)}) — run 'bun run start' for Server mode`,
-    });
-  }
-
-  // 4. Session status (only when server + token are available)
-  if (serverUp && parsed.token) {
-    const client = new Client({
-      name: "steam-market-connector-doctor",
-      version: VERSION,
-    });
-    const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
-      requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
-    });
+  checks.push({
+    name: "mode",
+    ok: true,
+    detail: parsed.local ? "Local" : "Server",
+  });
+  if (parsed.local) {
+    let stage = "session_key";
     try {
-      await client.connect(transport);
-      const res = await client.callTool({
-        name: "steam_session_status",
-        arguments: {},
+      const key = localSessionKey(env, parsed.sessionKey);
+      checks.push({
+        name: stage,
+        ok: !!key,
+        detail: key ? "configured" : "memory only",
       });
-      const content = Array.isArray(res.content) ? res.content : [];
-      const textItem = content.find(
-        (c: { type?: string; text?: string }) => c.type === "text",
-      );
-      if (res.isError) {
+      stage = "database";
+      const source = new Database(loadConfig(env).dbPath, { readonly: true });
+      // Diagnose on an isolated snapshot, including token last-use and renewal writes.
+      const db = (() => {
+        try {
+          return Database.deserialize(source.serialize());
+        } finally {
+          source.close();
+        }
+      })();
+      try {
+        const users = new UserStore(db);
+        const auth = parsed.token && users.authenticate(parsed.token);
+        checks.push({
+          name: stage,
+          ok: !!auth,
+          detail: auth
+            ? "accessible, token accepted"
+            : "missing or invalid token",
+        });
+        if (auth) {
+          stage = "session";
+          const id = auth.user.id;
+          const stored = !!db
+            .query("SELECT 1 FROM encrypted_sessions WHERE user_id=?")
+            .get(id);
+          checks.push({
+            name: "encrypted_session",
+            ok: stored,
+            detail: stored ? "present" : "none",
+          });
+          const sessions = new SessionManager(users, db, key);
+          await sessions.ensure(id);
+          const status = sessions.status(id);
+          checks.push({
+            name: stage,
+            ok: status.verified,
+            detail: status.verified
+              ? "verified"
+              : (status.issue ?? "no verified session"),
+          });
+          sessions.get(id)?.market.logout();
+        }
+      } finally {
+        db.close();
+      }
+    } catch {
+      checks.push({
+        name: stage,
+        ok: false,
+        detail:
+          stage === "session_key"
+            ? "check session.key ownership, contents and permissions (0600)"
+            : "unable to check local " + stage,
+      });
+    }
+  } else {
+    // 3. Server /health reachability
+    const healthUrl = new URL("/health", parsed.url).toString();
+    let serverUp = false;
+    try {
+      const res = await fetchFn(healthUrl, {
+        signal: AbortSignal.timeout(2500),
+      });
+      const body = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      serverUp = res.ok;
+      checks.push({
+        name: "server",
+        ok: res.ok,
+        detail: res.ok
+          ? `${healthUrl} ok (version=${str(body.version)})`
+          : `${healthUrl} HTTP ${res.status}`,
+      });
+    } catch (e) {
+      checks.push({
+        name: "server",
+        ok: false,
+        detail: `unreachable (${e instanceof Error ? e.message : String(e)}) — run 'bun run start' for Server mode`,
+      });
+    }
+
+    // 4. Session status (only when server + token are available)
+    if (serverUp && parsed.token) {
+      const client = new Client({
+        name: "steam-market-connector-doctor",
+        version: VERSION,
+      });
+      const transport = new StreamableHTTPClientTransport(new URL(parsed.url), {
+        requestInit: { headers: { Authorization: `Bearer ${parsed.token}` } },
+      });
+      try {
+        await client.connect(transport);
+        const res = await client.callTool({
+          name: "steam_session_status",
+          arguments: {},
+        });
+        const content = Array.isArray(res.content) ? res.content : [];
+        const textItem = content.find(
+          (c: { type?: string; text?: string }) => c.type === "text",
+        );
+        if (res.isError) {
+          checks.push({
+            name: "session",
+            ok: false,
+            detail: str(textItem?.text, "tool error"),
+          });
+        } else {
+          const status = JSON.parse(textItem?.text ?? "{}") as Record<
+            string,
+            unknown
+          >;
+          const sess = (status.session ?? {}) as Record<string, unknown>;
+          const attached = Boolean(sess.attached ?? sess.authenticated);
+          checks.push({
+            name: "session",
+            ok: attached,
+            detail: attached
+              ? `attached (steamId=${str(sess.steamId ?? status.linkedSteamId)})`
+              : "authenticated to server, no Steam session attached yet",
+          });
+        }
+      } catch (e) {
         checks.push({
           name: "session",
           ok: false,
-          detail: str(textItem?.text, "tool error"),
+          detail: e instanceof Error ? e.message : String(e),
         });
-      } else {
-        const status = JSON.parse(textItem?.text ?? "{}") as Record<
-          string,
-          unknown
-        >;
-        const sess = (status.session ?? {}) as Record<string, unknown>;
-        const attached = Boolean(sess.attached ?? sess.authenticated);
-        checks.push({
-          name: "session",
-          ok: attached,
-          detail: attached
-            ? `attached (steamId=${str(sess.steamId ?? status.linkedSteamId)})`
-            : "authenticated to server, no Steam session attached yet",
-        });
+      } finally {
+        await client.close().catch(() => {});
       }
-    } catch (e) {
-      checks.push({
-        name: "session",
-        ok: false,
-        detail: e instanceof Error ? e.message : String(e),
-      });
-    } finally {
-      await client.close().catch(() => {});
     }
   }
-
   // 5. Direct / proxied network check to Steam Community Market
   const proxyInfo = parsed.proxy
     ? `via ${redactProxy(parsed.proxy)}`
@@ -786,12 +938,19 @@ export async function runDoctor(
   });
   try {
     const res = await fetchFn("https://steamcommunity.com/market/", {
-      method: "HEAD",
+      method: "GET",
+      redirect: "manual",
       signal: AbortSignal.timeout(4000),
     });
     checks.push({
       name: "steam_network",
-      ok: res.status >= 200 && res.status < 500,
+      ok: true,
+      detail: "HTTP response received",
+    });
+    await res.body?.cancel();
+    checks.push({
+      name: "steam_market",
+      ok: res.ok,
       detail: `steamcommunity.com/market HTTP ${res.status} [${proxyInfo}]`,
     });
   } catch (e) {
@@ -825,11 +984,11 @@ Offline commands (no server required):
   fee <cents>      Estimate Steam & publisher fees locally (e.g. fee 555)
   doctor           Check Bun version, token perms, server health, session, and Steam reachability
 
-Server commands (require a running 'bun run start' server; CLI never auto-starts it):
+Commands (default local, --url selects Server mode, no daemon auto-start):
   tools            List all tools exposed by the server
   call <tool> [j]  Call any MCP tool directly by name
   status           Show user, linked Steam id, session and QR login state
-  login-start      Start Steam Mobile QR login (supports --qr-out <path> and --qr-ascii)
+  login-start      Use login-start --wait --qr-ascii locally (or --qr-out <path>)
   login-status     Poll QR login state once
   login-wait       Poll QR login state until authenticated/failed/expired (--timeout 130)
   login-cancel     Cancel pending QR login
@@ -838,7 +997,8 @@ Server commands (require a running 'bun run start' server; CLI never auto-starts
   inventory        List inventory assets (--steam-id, --app-id, --search, --market-hash-name, --asset-id)
   price [name]     Price overview and direct order book
   book [name]      Bid/ask order book (--item-name-id, --asset-id, --currency)
-  history [name]   Price history series
+  history [name]   Price history series (--summary for completed windows)
+  analyze [name]   Volume and depth (--mine, --target-price-cents, --table)
   trades           Market trade history (--page, --event, --market-key)
   listings         Current active listings (--page)
   balance          Steam wallet cash balance (cached 60s; pass --fresh to bypass)
@@ -1085,8 +1245,9 @@ export async function runCli(
     if (parsed.local) {
       const baseEnv =
         io.env ?? (process.env as Record<string, string | undefined>);
-      const effectiveEnv = parsed.sessionKey
-        ? { ...baseEnv, STEAM_CONNECTOR_SESSION_KEY: parsed.sessionKey }
+      const key = localSessionKey(baseEnv, parsed.sessionKey);
+      const effectiveEnv = key
+        ? { ...baseEnv, STEAM_CONNECTOR_SESSION_KEY: key }
         : baseEnv;
       const config = loadConfig(effectiveEnv);
       localApp = new App(config, { preservePending: true });
@@ -1095,7 +1256,8 @@ export async function runCli(
         err("Invalid or revoked Bearer token.");
         return 1;
       }
-      await localApp.sessions.restorePersisted({ preservePending: true });
+      if (!key && parsed.toolName === "steam_login_start")
+        err("No session key configured. Login will not persist after exit.");
       localServer = buildServer(localApp, auth);
       const [clientTransport, serverTransport] =
         InMemoryTransport.createLinkedPair();
@@ -1404,5 +1566,6 @@ export async function runCli(
 
 if (import.meta.main) {
   const code = await runCli(process.argv.slice(2));
-  process.exit(code);
+  // Let piped stdout drain before exiting, especially full history JSON.
+  process.exitCode = code;
 }

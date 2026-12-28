@@ -34,10 +34,10 @@ Multi-user HTTP:
   await app.sessions.restorePersisted();
   await startStdioServer(app, token);
 } else {
-  const { restored, dropped } = await app.sessions.restorePersisted();
-  if (restored || dropped) {
+  const { restored, failed } = await app.sessions.restorePersisted();
+  if (restored || failed) {
     console.log(
-      `steam-market-connector restored ${restored} persisted session(s), dropped ${dropped}`,
+      `steam-market-connector restored ${restored} persisted session(s), failed ${failed}`,
     );
   }
   const server = startHttpServer(app);

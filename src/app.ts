@@ -1,3 +1,4 @@
+import { MarketService } from "./domain/market-service";
 import type { Config } from "./config";
 import { UserStore } from "./auth/users";
 import { openDatabase } from "./storage/database";
@@ -16,6 +17,7 @@ export class App {
   readonly users: UserStore;
   readonly sessions: SessionManager;
   readonly logins: LoginManager;
+  readonly market: MarketService;
   readonly cache: MarketCache;
 
   constructor(
@@ -28,6 +30,7 @@ export class App {
     this.logins = new LoginManager(this.sessions);
     this.cache = new MarketCache(this.db);
     this.cache.pruneExpired();
+    this.market = new MarketService(this.cache);
     // Never replay an interrupted write; old pending intent needs a fresh session on server restart.
     recoverInterruptedAll(this.db);
     if (!options.preservePending) {

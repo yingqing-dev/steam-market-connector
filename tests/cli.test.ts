@@ -307,3 +307,17 @@ test("CLI runs against the live shared MCP HTTP server", async () => {
     await server.stop(true);
   }
 });
+
+test("local doctor separates reachable network from HTTP 404 without probing a server", async () => {
+  const env = { STEAM_MCP_DB: ":memory:", STEAM_CONNECTOR_SESSION_KEY: "test" };
+  const report = await runDoctor(
+    parseCliArgs(["doctor"], env),
+    env,
+    (async () =>
+      new Response(null, { status: 404 })) as unknown as typeof fetch,
+  );
+  const checks = Object.fromEntries(report.checks.map((c) => [c.name, c.ok]));
+  expect(checks.server).toBeUndefined();
+  expect(checks.steam_network).toBe(true);
+  expect(checks.steam_market).toBe(false);
+});

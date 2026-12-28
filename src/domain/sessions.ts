@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { UserStore } from "../auth/users";
 import { SessionVault } from "../storage/session-vault";
-import { DirectMarket } from "../steam/direct";
+import { LoginSession, EAuthTokenPlatformType } from "steam-session";
+import { communityIdentity, storeIdentity } from "../steam/login";
+import { LoginRequired, DirectMarket } from "../steam/direct";
 import { SteamClient } from "../steam/client";
 import type { Identity } from "../steam/login";
 import { PlanStore } from "./plans";
@@ -14,7 +16,31 @@ export type SteamSession = {
   attachedAt: string;
 };
 
+async function renew(token: string, steamId: string) {
+  const login = new LoginSession(EAuthTokenPlatformType.WebBrowser);
+  login.refreshToken = token;
+  if (login.steamID.getSteamID64() !== steamId) throw Error("Account mismatch");
+  const cookies = await login.getWebCookies();
+  return {
+    identity: communityIdentity(steamId, cookies),
+    storeCookie: storeIdentity(steamId, cookies),
+  };
+}
 export class SessionManager {
+  private issues = new Map<string, string>();
+  private restoring = new Map<string, Promise<void>>();
+  async ensure(id: string) {
+    if (this.get(id)?.market.connected || !this.vault.enabled) return;
+    let work = this.restoring.get(id);
+    if (!work) {
+      work = this.restorePersisted({ only: id, preservePending: true })
+        .then(() => {})
+        .finally(() => this.restoring.delete(id));
+      this.restoring.set(id, work);
+    }
+    await work;
+  }
+
   private sessions = new Map<string, SteamSession>();
   private cookies = new Map<string, string>();
   private storeCookies = new Map<string, string>();
@@ -24,6 +50,8 @@ export class SessionManager {
     private readonly users: UserStore,
     private readonly db: Database,
     sessionKey?: string,
+    private readonly refresh = renew,
+    private readonly makeMarket = () => new DirectMarket(),
   ) {
     this.vault = new SessionVault(db, sessionKey);
   }
@@ -37,7 +65,8 @@ export class SessionManager {
     if (!session || !session.market.connected) {
       this.sessions.delete(userId);
       throw new Error(
-        "No verified Steam session for this user. Start QR login or attach a community session.",
+        this.issues.get(userId) ??
+          "No verified Steam session for this user. Start QR login or attach a community session.",
       );
     }
     return session;
@@ -47,7 +76,13 @@ export class SessionManager {
     userId: string,
     identity: Identity,
     mode: "bun-qr" | "bun-session",
-    options: { preservePending?: boolean; storeCookie?: string } = {},
+    options: {
+      preservePending?: boolean;
+      storeCookie?: string;
+      refreshToken?: string;
+      restoredAt?: string;
+      renewed?: boolean;
+    } = {},
   ): Promise<SteamSession> {
     const user = this.users.getUser(userId);
     if (!user) throw new Error("Unknown user");
@@ -57,10 +92,32 @@ export class SessionManager {
     if (owner && owner !== userId)
       throw new Error("Steam account is already linked to another user");
 
-    const market = new DirectMarket();
+    const market = this.makeMarket();
     try {
       await market.signIn(identity, mode);
-      this.users.bindSteamId(userId, identity.steamId);
+      this.db
+        .transaction(() => {
+          if (
+            options.restoredAt &&
+            !this.db
+              .query(
+                "SELECT 1 FROM encrypted_sessions WHERE user_id=? AND updated_at=?",
+              )
+              .get(userId, options.restoredAt)
+          )
+            throw Error("Session changed");
+          this.users.bindSteamId(userId, identity.steamId);
+          if (!options.restoredAt || options.renewed)
+            this.vault.save(
+              userId,
+              identity.steamId,
+              identity.cookie,
+              mode,
+              options.storeCookie,
+              options.refreshToken,
+            );
+        })
+        .immediate();
     } catch (cause) {
       market.logout();
       throw cause;
@@ -78,13 +135,7 @@ export class SessionManager {
     this.cookies.set(userId, identity.cookie);
     if (options.storeCookie) this.storeCookies.set(userId, options.storeCookie);
     else this.storeCookies.delete(userId);
-    this.vault.save(
-      userId,
-      identity.steamId,
-      identity.cookie,
-      mode,
-      options.storeCookie,
-    );
+    this.issues.delete(userId);
     if (!options.preservePending) {
       // Old unexecuted intent from before a new login should not run.
       new PlanStore(this.db, userId).invalidatePending();
@@ -93,26 +144,54 @@ export class SessionManager {
   }
 
   async restorePersisted(
-    options: { preservePending?: boolean } = {},
-  ): Promise<{ restored: number; dropped: number }> {
-    if (!this.vault.enabled) return { restored: 0, dropped: 0 };
-    let restored = 0;
-    let dropped = 0;
-    for (const entry of this.vault.listAll()) {
+    options: { preservePending?: boolean; only?: string } = {},
+  ) {
+    let restored = 0,
+      failed = 0;
+    for (const e of this.vault.listAll(options.only, (id) => {
+      failed++;
+      this.issues.set(
+        id,
+        "Cannot decrypt session. Check session key or database.",
+      );
+    })) {
+      const opts = {
+        ...options,
+        restoredAt: e.updatedAt,
+        refreshToken: e.refreshToken,
+        storeCookie: e.storeCookie,
+      };
       try {
-        await this.attach(
-          entry.userId,
-          { steamId: entry.steamId, cookie: entry.cookie },
-          entry.mode,
-          { ...options, storeCookie: entry.storeCookie },
-        );
+        try {
+          await this.attach(
+            e.userId,
+            { steamId: e.steamId, cookie: e.cookie },
+            e.mode,
+            opts,
+          );
+        } catch (error) {
+          if (!(error instanceof LoginRequired) || !e.refreshToken) throw error;
+          const fresh = await this.refresh(e.refreshToken, e.steamId);
+          if (fresh.identity.steamId !== e.steamId)
+            throw Error("Account mismatch", { cause: error });
+          await this.attach(e.userId, fresh.identity, e.mode, {
+            ...opts,
+            storeCookie: fresh.storeCookie,
+            renewed: true,
+          });
+        }
         restored++;
-      } catch {
-        this.vault.remove(entry.userId);
-        dropped++;
+      } catch (error) {
+        failed++;
+        this.issues.set(
+          e.userId,
+          error instanceof LoginRequired
+            ? "Steam login required. Run steam-market login-start --wait --qr-ascii"
+            : "Steam verification or refresh failed. Credentials retained. Retry or sign in again with QR.",
+        );
       }
     }
-    return { restored, dropped };
+    return { restored, failed };
   }
 
   /** Internal-only cookie accessor for authenticated read helpers (never log or return). */
@@ -142,6 +221,7 @@ export class SessionManager {
     this.sessions.delete(userId);
     this.cookies.delete(userId);
     this.storeCookies.delete(userId);
+    this.issues.delete(userId);
     this.vault.remove(userId);
     new PlanStore(this.db, userId).invalidatePending();
   }
@@ -149,6 +229,7 @@ export class SessionManager {
   status(userId: string) {
     const session = this.sessions.get(userId);
     return {
+      issue: this.issues.get(userId),
       attached: !!session,
       verified: !!session?.market.connected,
       steamId: session?.steamId,

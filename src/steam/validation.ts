@@ -52,3 +52,13 @@ export function filterItems<
         )),
   );
 }
+
+export class RateLimit extends Error {
+  constructor(readonly retryAt: number) {
+    super(
+      "Steam HTTP 429, retry in " +
+        Math.max(1, Math.ceil((retryAt - Date.now()) / 1000)) +
+        "s",
+    );
+  }
+}
