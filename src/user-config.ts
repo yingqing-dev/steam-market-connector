@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -121,4 +121,31 @@ export function formatNetworkError(
     return `Network request timed out (${msg}). Steam or the proxy may be slow/unreachable. [${proxyInfo}]`;
   }
   return msg;
+}
+
+// Only local CLI mode opts into discovery. Server keys stay explicit.
+export function localSessionKey(
+  env: Record<string, string | undefined>,
+  configured?: string,
+) {
+  if (configured !== undefined) return configured;
+  const path = join(configDir(env), "session.key");
+  try {
+    const st = lstatSync(path);
+    if (
+      !st.isFile() ||
+      (process.platform !== "win32" &&
+        ((st.mode & 0o077) !== 0 || st.uid !== process.getuid?.()))
+    )
+      throw Error();
+    const key = readFileSync(path, "utf8").trim();
+    if (!key) throw Error();
+    return key;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw Error(
+      "Check session.key ownership, permissions (0600) and contents",
+      { cause: e },
+    );
+  }
 }

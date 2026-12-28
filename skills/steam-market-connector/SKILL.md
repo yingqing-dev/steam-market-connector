@@ -9,15 +9,17 @@ Use this skill whenever the user asks to inspect Steam inventory, prices, order 
 
 ## Commands
 
-Run `steam-market` directly (global `bun link` command). In a non-linked worktree, substitute `bun run cli --`.
+Run `steam-market` directly (installed with `bun run link`). In a non-linked worktree, substitute `bun run cli --`.
 
-### Offline (no server or token required)
+### Standalone (doctor checks network and token when available)
 - `steam-market fee <cents>` — local fee estimate (e.g. `steam-market fee 555`)
 - `steam-market doctor [--table]` — check Bun version, token perms, server `/health`, session, and Steam reachability
 
-### Session (requires running server)
+### Session (local by default, --url for HTTP Server)
+
+Keep the same database path across calls. Local key precedence is STEAM_CONNECTOR_SESSION_KEY, config.json sessionKey, then private session.key beside config.json. Without a key local login disappears on exit. Check doctor before login. Use --wait in the same local process. Older cookies may need one new scan. If decryption fails check the key first. Never print keys or refresh tokens.
 - `steam-market status`
-- `steam-market login-start --qr-out /tmp/steam-qr.png --qr-ascii`
+- `steam-market login-start --wait --qr-ascii`
 - `steam-market login-status` / `login-cancel`
 - `steam-market attach --cookie "<header>"` (never echo cookies back into chat or logs)
 - `steam-market logout`
@@ -26,7 +28,8 @@ Run `steam-market` directly (global `bun link` command). In a non-linked worktre
 - `steam-market inventory [--search "..."] [--market-hash-name "..."] [--asset-id <id>] [--table]`
 - `steam-market price "<marketHashName>"`
 - `steam-market book "<marketHashName>" [--item-name-id <id>]`
-- `steam-market history "<marketHashName>"`
+- `steam-market history "<marketHashName>" [--summary]` — prefer summary for complete-hour statistics.
+- `steam-market analyze "<marketHashName>" [--mine] [--target-price-cents 340] [--table]` — use --mine to review existing listings. Check quality.sources, currency, coveragePct and previousCoveragePct. Missing data is unknown. Use below and same separately. Never interpret belowTo24hPct as time to sell. Respect retryAt even with --fresh. Exact-name price can use public data with a connector token and no Steam login.
 - `steam-market trades [--page 1] [--event sold|bought|listed|cancelled] [--market-key "730/..."] [--table]`
 - `steam-market listings [--page 1] [--table]`
 - `steam-market sell-plan [--limit N]`

@@ -5,7 +5,7 @@
 `src/index.ts` opens the database and creates one `App`. The App owns:
 
 - `UserStore`: users, hashed bearer tokens, scopes, Steam-id links.
-- `SessionManager`: per-user verified Steam sessions (memory only).
+- `SessionManager`: per-user verified Steam sessions with optional encrypted storage.
 - `LoginManager`: per-user QR login attempts.
 - `PlanStore` instances: created per user for plan isolation.
 
@@ -14,7 +14,7 @@ The HTTP entrypoint creates a fresh MCP server and a stateless Streamable HTTP t
 - SQLite: users, token hashes, Steam-id links, plans.
 - Process memory: Steam cookies, verified market transports, QR login attempts.
 
-Streamable HTTP sessions are stateless (`sessionIdGenerator` omitted). A client can therefore drop and reconnect without losing server-side user state, but a server restart loses all Steam sessions.
+Streamable HTTP sessions are stateless (`sessionIdGenerator` omitted). A client can therefore drop and reconnect without losing server-side user state, and restart recovery requires a configured key.
 
 ## Authentication and users
 
@@ -30,7 +30,7 @@ A user may link one Steam id. Linking is enforced as a unique database constrain
 - `steam_logout` and attaching a new session expire that user's `pending`/`review` plans.
 - Startup calls `recoverInterruptedAll` and `invalidatePendingAll`: interrupted `sending` items become `unknown`, skipped items are marked, and old pending intent expires rather than being executed.
 
-Sessions are deliberately not persisted: a server restart requires QR login or re-attaching a browser session. The old local-terminal approval gate is removed. The authenticated trade-scope MCP call is the agent action; Steam Mobile confirmation is still the final human gate when Steam asks.
+With a configured key, SQLite stores encrypted cookies and an optional QR refresh token. Recovery verifies the account before replacing credentials. A failed restore preserves the previous ciphertext. See [local login](tools.md#local-login). The old local-terminal approval gate is removed. The authenticated trade-scope MCP call is the agent action; Steam Mobile confirmation is still the final human gate when Steam asks.
 
 ## Plans and trading
 
@@ -61,4 +61,8 @@ The server exposes no resources or prompts; tools are the interface. Every tool 
 
 ## CLI decision
 
-The admin CLI exists because users and tokens need an out-of-band bootstrap and token rotation. For trading and market queries, `src/cli.ts` is a thin client that talks to the **exact same MCP HTTP endpoint** using the official `@modelcontextprotocol/sdk` client and the same Bearer token. It duplicates zero business logic, so CLI callers (humans, scripts, and unmounted mid-session agents) share the exact same auth, scopes, session management, fee checks, plan expiry, duplicate-write protection, and audit path as MCP clients.
+The admin CLI exists because users and tokens need an out-of-band bootstrap and token rotation. For trading and market queries, `src/cli.ts` is a thin client that uses the same MCP tools in process by default or over HTTP using the official `@modelcontextprotocol/sdk` client and the same Bearer token. It duplicates zero business logic, so CLI callers (humans, scripts, and unmounted mid-session agents) share the exact same auth, scopes, session management, fee checks, plan expiry, duplicate-write protection, and audit path as MCP clients.
+
+## Market data
+
+`App.market` coordinates public price overviews, account order books and wallet-denominated histories. SQLite shares public prices by app, name and currency. Direct data and cooldowns are scoped to the Steam account. Personal listing rows are fetched live. MarketCache coalesces in-flight requests per key. Market analysis is pure and uses the history acquisition time as its cutoff. Trading code never consumes an estimated price as an executable quote.

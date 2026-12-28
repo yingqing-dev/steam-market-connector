@@ -97,7 +97,10 @@ export class LoginManager {
           session.steamID.getSteamID64(),
           cookies,
         );
-        await this.sessions.attach(userId, identity, "bun-qr", { storeCookie });
+        await this.sessions.attach(userId, identity, "bun-qr", {
+          storeCookie,
+          refreshToken: session.refreshToken,
+        });
         if (current())
           this.states.set(userId, {
             ...(this.states.get(userId) ?? { status: "pending" as const }),
@@ -105,13 +108,12 @@ export class LoginManager {
             steamId: identity.steamId,
             error: undefined,
           });
-      } catch (error) {
+      } catch {
         if (current())
           this.states.set(userId, {
             ...(this.states.get(userId) ?? { status: "pending" as const }),
             status: "failed",
-            error:
-              error instanceof Error ? error.message : "Steam login failed",
+            error: "Steam login failed",
           });
       } finally {
         if (current()) this.attempts.delete(userId);
@@ -139,7 +141,7 @@ export class LoginManager {
     } catch (error) {
       finish({
         status: "failed",
-        error: error instanceof Error ? error.message : "Steam login failed",
+        error: "Steam login failed",
       });
       throw error;
     }

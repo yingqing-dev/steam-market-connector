@@ -87,3 +87,24 @@ test("formatNetworkError distinguishes 429, unreachable, and timeout with proxy 
     }),
   ).toContain("timed out");
 });
+
+import { chmodSync, mkdirSync } from "node:fs";
+import { localSessionKey, configDir } from "../src/user-config";
+test("local key discovery honors configured secrets and rejects unsafe files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "steam-key-"));
+  try {
+    const env = { XDG_CONFIG_HOME: dir };
+    expect(localSessionKey(env)).toBeUndefined();
+    mkdirSync(configDir(env));
+    const file = join(configDir(env), "session.key");
+    writeFileSync(file, "example\n", { mode: 0o600 });
+    expect(localSessionKey(env)).toBe("example");
+    expect(localSessionKey(env, "explicit")).toBe("explicit");
+    if (process.platform !== "win32") {
+      chmodSync(file, 0o644);
+      expect(() => localSessionKey(env)).toThrow("0600");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
