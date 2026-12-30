@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -727,12 +728,77 @@ export interface DoctorCheck {
   detail: string;
 }
 
+export interface DoctorReport {
+  ok: boolean;
+  expectedBin: string;
+  binPaths: string[];
+  warnings: string[];
+  checks: DoctorCheck[];
+}
+
+export function findCliBinPaths(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const cmd = "steam-market";
+  if (process.platform === "win32") {
+    const res = Bun.spawnSync(["where.exe", cmd], {
+      env: env as Record<string, string>,
+    });
+    if (res.exitCode === 0) {
+      return res.stdout
+        .toString()
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    const found = Bun.which(cmd);
+    return found ? [found] : [];
+  }
+  const res = Bun.spawnSync(["which", "-a", cmd], {
+    env: env as Record<string, string>,
+  });
+  if (res.exitCode !== 0) return [];
+  return res.stdout
+    .toString()
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export async function runDoctor(
   parsed: ParsedCli,
   env: Record<string, string | undefined> = process.env,
   fetchFn: typeof fetch = fetch,
-): Promise<{ ok: boolean; checks: DoctorCheck[] }> {
+): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
+  const warnings: string[] = [];
+  const home = env.HOME ?? homedir();
+  const expectedBin = join(
+    home,
+    ".local",
+    "bin",
+    process.platform === "win32" ? "steam-market.exe" : "steam-market",
+  );
+  const binPaths = findCliBinPaths(env);
+  if (binPaths.length > 1) {
+    const msg = `multiple steam-market entries found in PATH: ${binPaths.join(", ")} (expected only ${expectedBin})`;
+    warnings.push(msg);
+    checks.push({ name: "cli_entrypoint", ok: false, detail: msg });
+  } else if (binPaths.length === 1 && binPaths[0] !== expectedBin) {
+    const msg = `PATH resolves to ${binPaths[0]} instead of ${expectedBin}`;
+    warnings.push(msg);
+    checks.push({ name: "cli_entrypoint", ok: false, detail: msg });
+  } else if (binPaths.length === 0) {
+    const msg = `steam-market not found in PATH (expected ${expectedBin})`;
+    warnings.push(msg);
+    checks.push({ name: "cli_entrypoint", ok: false, detail: msg });
+  } else {
+    checks.push({
+      name: "cli_entrypoint",
+      ok: true,
+      detail: expectedBin,
+    });
+  }
 
   // 1. Bun version
   const bunVer = typeof Bun !== "undefined" ? Bun.version : "unknown";
@@ -961,7 +1027,13 @@ export async function runDoctor(
     });
   }
 
-  return { ok: checks.every((c) => c.ok), checks };
+  return {
+    ok: checks.every((c) => c.ok),
+    expectedBin,
+    binPaths,
+    warnings,
+    checks,
+  };
 }
 
 export function helpText(): string {
