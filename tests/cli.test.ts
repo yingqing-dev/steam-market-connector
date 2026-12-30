@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -320,4 +327,59 @@ test("local doctor separates reachable network from HTTP 404 without probing a s
   expect(checks.server).toBeUndefined();
   expect(checks.steam_network).toBe(true);
   expect(checks.steam_market).toBe(false);
+});
+
+test("doctor checks single CLI entrypoint and warns on duplicate PATH entries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "steam-doctor-bin-"));
+  const localBin = join(dir, ".local", "bin");
+  const bunBin = join(dir, ".bun", "bin");
+  const expected = join(localBin, "steam-market");
+  const duplicate = join(bunBin, "steam-market");
+  try {
+    mkdirSync(localBin, { recursive: true });
+    mkdirSync(bunBin, { recursive: true });
+    writeFileSync(expected, "#!/bin/sh\n");
+    chmodSync(expected, 0o755);
+
+    const mockFetch = (async () =>
+      new Response(null, { status: 200 })) as unknown as typeof fetch;
+
+    const singleEnv = {
+      HOME: dir,
+      PATH: `${localBin}:/usr/bin:/bin`,
+      STEAM_MCP_DB: ":memory:",
+      STEAM_CONNECTOR_SESSION_KEY: "test",
+    };
+    const single = await runDoctor(
+      parseCliArgs(["doctor"], singleEnv),
+      singleEnv,
+      mockFetch,
+    );
+    expect(single.expectedBin).toBe(expected);
+    expect(single.binPaths).toEqual([expected]);
+    expect(single.warnings).toEqual([]);
+    expect(single.checks.find((c) => c.name === "cli_entrypoint")?.ok).toBe(
+      true,
+    );
+
+    writeFileSync(duplicate, "#!/bin/sh\n");
+    chmodSync(duplicate, 0o755);
+    const dupEnv = {
+      HOME: dir,
+      PATH: `${localBin}:${bunBin}:/usr/bin:/bin`,
+      STEAM_MCP_DB: ":memory:",
+      STEAM_CONNECTOR_SESSION_KEY: "test",
+    };
+    const dup = await runDoctor(
+      parseCliArgs(["doctor"], dupEnv),
+      dupEnv,
+      mockFetch,
+    );
+    expect(dup.binPaths).toEqual([expected, duplicate]);
+    expect(dup.warnings.length).toBeGreaterThan(0);
+    expect(dup.warnings[0]).toContain("multiple steam-market entries");
+    expect(dup.checks.find((c) => c.name === "cli_entrypoint")?.ok).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

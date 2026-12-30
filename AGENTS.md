@@ -5,7 +5,7 @@
 - 遵循用户级通用规则；保持最小改动，保留已有有效注释与文档。重大改动先只读调查、对齐方案后再实施；破坏性操作先确认。
 - 修改前按需查阅：[架构速查](.agents/architecture.md)、[开发与验证](.agents/rules/development.md)、[安全与会话](.agents/rules/security.md)、[发布与部署](.agents/rules/release.md)。
 - 本地挂载全局 CLI 与 Skill **必须用 `bun run link`，不要用裸 `bun link`**（不会覆盖 Bun 原生 `bun link`；裸 `bun link` 不会软链 Skill）。
-- 全局 `steam-market` 始终保留指向本仓库 `src/cli.ts` 的源码软链接。AOT 二进制仅用于发布和验证，不用它替换全局命令。
+- 全局 `steam-market` 唯一入口为 `~/.local/bin/steam-market`，始终保留指向本仓库 `src/cli.ts` 的源码软链接（`bun run link` 会自动清理遗留的 `~/.bun/bin/steam-market`）。AOT 二进制仅用于发布和验证，不用它替换全局命令。
 - macOS 不运行本地 Docker；如需构建或验证容器镜像，在 Windows WSL2 宿主机（`ssh wsl-dev`）或 Dokploy 上执行。
 - 严禁提交 `data/`、`*.sqlite*`、`.env`、Token、Cookie 或真实账号/挂单记录。
 - **文档分工（严禁混写）**：
