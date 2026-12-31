@@ -34,6 +34,9 @@ const INTEGER_KEYS = new Set([
   "quantity",
   "targetPriceCents",
   "buyerPaysCents",
+  "maxPriceCents",
+  "minDiscount",
+  "expectedCents",
   "minimum",
   "increment",
 ]);
@@ -47,6 +50,14 @@ export const COMMAND_TO_TOOL: Record<string, string> = {
   attach: "steam_attach_session",
   logout: "steam_logout",
   inventory: "steam_inventory",
+  games: "steam_owned_games",
+  "owned-games": "steam_owned_games",
+  wishlist: "steam_wishlist",
+  deals: "steam_deals_for_me",
+  portfolio: "steam_portfolio",
+  cart: "steam_cart",
+  "prepare-purchase": "steam_prepare_purchase",
+  "execute-purchase": "steam_execute_purchase",
   analyze: "steam_market_analysis",
   price: "steam_item_price",
   book: "steam_order_book",
@@ -85,6 +96,7 @@ const POSITIONAL_MAP: Record<string, string> = {
   "price-history": "marketHashName",
   fee: "buyerPaysCents",
   execute: "planId",
+  "execute-purchase": "planId",
   dismiss: "planId",
   plan: "planId",
   reconcile: "planId",
@@ -132,6 +144,9 @@ function coerceValue(camelKey: string, value: string): unknown {
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean);
+  }
+  if (camelKey === "confirm") {
+    return value === "" || value === "true" || value === "1";
   }
   if (INTEGER_KEYS.has(camelKey)) {
     const n = Number(value);
@@ -681,6 +696,122 @@ export function formatTable(toolName: string, data: unknown): string {
       return [str(r.id), str(r.name), str(r.priceFormatted, "-")];
     });
     return renderGrid(["APP_ID", "GAME", "PRICE"], rows);
+  }
+
+  if (toolName === "steam_owned_games") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no owned games)";
+    const rows = list.map((item) => {
+      const r = (item ?? {}) as Record<string, unknown>;
+      const hours =
+        typeof r.playtimeMinutes === "number"
+          ? (r.playtimeMinutes / 60).toFixed(1)
+          : "0.0";
+      return [str(r.appId), str(r.name), `${hours}h`];
+    });
+    return renderGrid(["APP_ID", "GAME", "PLAYTIME"], rows);
+  }
+
+  if (toolName === "steam_wishlist") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(wishlist is empty)";
+    return renderGrid(
+      ["APP_ID", "GAME"],
+      list.map((item) => {
+        const r = (item ?? {}) as Record<string, unknown>;
+        return [str(r.appId), str(r.name)];
+      }),
+    );
+  }
+
+  if (toolName === "steam_deals_for_me") {
+    const list = Array.isArray(obj?.rows) ? obj.rows : [];
+    if (list.length === 0) return "(no matching deals)";
+    return renderGrid(
+      ["APP_ID", "GAME", "DISCOUNT", "PRICE", "简中", "手柄"],
+      list.map((item) => {
+        const r = (item ?? {}) as Record<string, unknown>;
+        return [
+          str(r.appId),
+          str(r.name),
+          typeof r.discountPercent === "number"
+            ? `-${r.discountPercent}%`
+            : "-",
+          str(r.priceFormatted, "-"),
+          r.simplifiedChinese ? "✓" : "✗",
+          str(r.controllerSupport),
+        ];
+      }),
+    );
+  }
+
+  if (toolName === "steam_portfolio") {
+    const reprice = Array.isArray(obj?.reprice) ? obj.reprice : [];
+    const summary = (obj?.summary ?? {}) as Record<string, unknown>;
+    const lines = [
+      `库存 ${str(summary.inventoryItems)} 件 | 挂单 ${str(summary.activeListings)} 条` +
+        ` | 挂单总额 ${cents(summary.activeAskCents)}` +
+        ` | 到手 ${cents(summary.activeProceedsCents)}` +
+        ` | 近期成交 ${str(summary.soldCount)} 笔 ${cents(summary.soldNetCents)}`,
+    ];
+    if (reprice.length === 0)
+      return lines.join("\n") + "\n(无高于最优卖价的挂单)";
+    lines.push(
+      renderGrid(
+        ["LISTING_ID", "ITEM", "当前价", "最优卖价", "高出", "建议价"],
+        reprice.map((item) => {
+          const r = (item ?? {}) as Record<string, unknown>;
+          return [
+            str(r.listingId),
+            str(r.name).slice(0, 28),
+            cents(r.buyerPaysCents),
+            cents(r.lowestAskCents),
+            cents(r.deltaCents),
+            cents(r.suggestedCents),
+          ];
+        }),
+      ),
+    );
+    return lines.join("\n");
+  }
+
+  if (toolName === "steam_cart") {
+    const items = Array.isArray(obj?.lineItems) ? obj.lineItems : [];
+    const lines = [`购物车小计 ${str(obj?.formattedSubtotal, "¥0.00")}`];
+    if (items.length > 0) {
+      lines.push(
+        renderGrid(
+          ["PACKAGE_ID", "ITEM", "PRICE"],
+          items.map((item) => {
+            const r = (item ?? {}) as Record<string, unknown>;
+            return [
+              str(r.packageId),
+              str(r.name, "-"),
+              str(r.formattedPrice, "-"),
+            ];
+          }),
+        ),
+      );
+    }
+    lines.push(`结算页: ${str(obj?.checkoutUrl)}`);
+    return lines.join("\n");
+  }
+
+  if (toolName === "steam_prepare_purchase") {
+    return [
+      `${str(obj?.name)} (${str(obj?.appId)})`,
+      `价格 ${str(obj?.priceFormatted)} | 折扣 -${str(obj?.discountPercent)}%` +
+        ` | 简中 ${obj?.simplifiedChinese ? "✓" : "✗"} | 手柄 ${str(obj?.controllerSupport)}`,
+      `钱包 ${cents(obj?.walletBalanceCents)} | 已拥有 ${obj?.alreadyOwned ? "是" : "否"}`,
+      `planId: ${str(obj?.planId)} | 仅预览，未下单`,
+    ].join("\n");
+  }
+
+  if (toolName === "steam_execute_purchase") {
+    return [
+      `已加入购物车: ${str(obj?.name)} ${str(obj?.priceFormatted)}`,
+      `结算页: ${str(obj?.checkoutUrl)}（请在此完成付款）`,
+    ].join("\n");
   }
 
   if (toolName === "steam_account_history") {

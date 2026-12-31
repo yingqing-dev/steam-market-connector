@@ -25,6 +25,7 @@ export async function searchStoreGames(
 function stripTags(s: string): string {
   return s
     .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -57,6 +58,13 @@ export function parseAccountHistory(
   return rows;
 }
 
+/** Store pages self-redirect forever unless Steam_Language is present. */
+export function storeCookieHeader(cookie: string): string {
+  return /Steam_Language=/i.test(cookie)
+    ? cookie
+    : `${cookie}; Steam_Language=schinese`;
+}
+
 export async function fetchAccountHistory(
   cookie: string,
   options: { limit?: number } = {},
@@ -64,7 +72,7 @@ export async function fetchAccountHistory(
 ): Promise<AccountHistoryRow[]> {
   const res = await http("https://store.steampowered.com/account/history/", {
     headers: {
-      Cookie: cookie,
+      Cookie: storeCookieHeader(cookie),
       "User-Agent": BROWSER_UA,
       "accept-encoding": "identity",
     },

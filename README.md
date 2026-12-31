@@ -5,7 +5,7 @@
 [![Bun 1.5+](https://img.shields.io/badge/bun-1.5%2B-black.svg)](https://bun.sh)
 [![Docker GHCR](https://img.shields.io/badge/docker-ghcr.io-2496ED.svg)](https://github.com/yingqing-dev/steam-market-connector/pkgs/container/steam-market-connector)
 
-当前版本：**0.1.18** · 开源协议：[MIT](LICENSE)
+当前版本：**0.2.0** · 开源协议：[MIT](LICENSE)
 
 把 **Steam 社区市场与商店** 接入你的终端和 AI 助手。一个核心引擎，同时提供 **默认本地直跑的 CLI** 与 **多用户 MCP 服务（HTTP / stdio）**，让你和 AI 能安全地查价、挂单、改价、撤单、核对成交、以及搜游戏折扣。
 

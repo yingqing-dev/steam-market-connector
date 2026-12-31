@@ -6,6 +6,19 @@ import type { Auth } from "../auth/users";
 import { fetchTradeOffers, fetchWalletBalance } from "../steam/account";
 import { PublicSteamClient } from "../steam/public-client";
 import { fetchAccountHistory } from "../steam/store";
+import { fetchOwnedGames, fetchWishlist } from "../steam/library";
+import {
+  addPackageToCart,
+  fetchAppPackageId,
+  fetchCart,
+  STEAM_CHECKOUT_URL,
+} from "../steam/cart";
+import { sessionIdFromCookie } from "../steam/cookie";
+import { findDealsForMe } from "../domain/deals";
+import {
+  buildPortfolio,
+  type PortfolioInventoryItem,
+} from "../domain/portfolio";
 import { completeSessionId, parseCommunitySession } from "../steam/cookie";
 import { estimate } from "../steam/fees";
 import { filterItems, id, integer, label } from "../steam/validation";
@@ -74,6 +87,37 @@ export function buildServer(app: App, auth: Auth): McpServer {
     version: app.config.version,
   });
   const userId = auth.user.id;
+  type PurchasePlan = {
+    app_id: number;
+    package_id: number;
+    name: string;
+    expected_cents: number;
+    expires_at: number;
+  };
+  const savePurchasePlan = (id: string, plan: PurchasePlan) =>
+    app.db.run(
+      "INSERT INTO purchase_plans(id,user_id,app_id,package_id,name,expected_cents,expires_at) VALUES(?,?,?,?,?,?,?)",
+      [
+        id,
+        userId,
+        plan.app_id,
+        plan.package_id,
+        plan.name,
+        plan.expected_cents,
+        plan.expires_at,
+      ],
+    );
+  const loadPurchasePlan = (id: string) =>
+    app.db
+      .query(
+        "SELECT app_id,package_id,name,expected_cents,expires_at FROM purchase_plans WHERE id=? AND user_id=?",
+      )
+      .get(id, userId) as PurchasePlan | undefined;
+  const deletePurchasePlan = (id: string) =>
+    app.db.run("DELETE FROM purchase_plans WHERE id=? AND user_id=?", [
+      id,
+      userId,
+    ]);
   const requireSession = async () => {
     await app.sessions.ensure(userId);
     return app.sessions.require(userId);
@@ -245,6 +289,400 @@ export function buildServer(app: App, auth: Auth): McpServer {
       annotations: readAnnotations,
     },
     async (raw) => text(filterItems(await inventory(raw as Args), raw as Args)),
+  );
+
+  server.registerTool(
+    "steam_owned_games",
+    {
+      title: "Steam owned games",
+      description:
+        "List games owned by the signed-in Steam account with playtime, cached 10m unless fresh=true.",
+      inputSchema: {
+        search: z.string().min(1).max(512).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const session = await requireSession();
+      const cookie = app.sessions.internalCookie(userId);
+      const res = await app.cache.getOrFetch(
+        `owned_games:${userId}:${session.steamId}`,
+        10 * 60_000,
+        () => fetchOwnedGames(cookie, session.steamId),
+        { fresh: a.fresh === true },
+      );
+      const search =
+        typeof a.search === "string" ? a.search.trim().toLowerCase() : "";
+      const rows = search
+        ? res.value.filter((g) => g.name.toLowerCase().includes(search))
+        : res.value;
+      return text({
+        rows,
+        total: rows.length,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+        source: "profile_games_page",
+      });
+    },
+  );
+
+  server.registerTool(
+    "steam_wishlist",
+    {
+      title: "Steam wishlist",
+      description:
+        "List games on the signed-in account's wishlist, cached 10m unless fresh=true.",
+      inputSchema: {
+        search: z.string().min(1).max(512).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const session = await requireSession();
+      const cookie = app.sessions.internalCookie(userId);
+      const res = await app.cache.getOrFetch(
+        `wishlist:${userId}:${session.steamId}`,
+        10 * 60_000,
+        () => fetchWishlist(cookie, session.steamId),
+        { fresh: a.fresh === true },
+      );
+      const search =
+        typeof a.search === "string" ? a.search.trim().toLowerCase() : "";
+      const rows = search
+        ? res.value.filter((g) => g.name.toLowerCase().includes(search))
+        : res.value;
+      return text({
+        rows,
+        total: rows.length,
+        cached: res.cached,
+        cachedAt: res.cachedAt,
+        source: "profile_wishlist_page",
+      });
+    },
+  );
+
+  server.registerTool(
+    "steam_deals_for_me",
+    {
+      title: "Personalized Steam deals",
+      description:
+        "Find discounted games not already owned, optionally filtered by Simplified Chinese, full controller support and price.",
+      inputSchema: {
+        search: z.string().min(1).max(512).optional(),
+        category: z.enum(["specials", "top_sellers"]).optional(),
+        minDiscount: z.number().int().min(1).max(100).optional(),
+        maxPriceCents: z.number().int().min(1).optional(),
+        simplifiedChineseOnly: z.boolean().optional(),
+        fullControllerOnly: z.boolean().optional(),
+        limit: z.number().int().min(1).max(20).optional(),
+        fresh: z.boolean().optional(),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const session = await requireSession();
+      const cookie = app.sessions.internalCookie(userId);
+      const pub = new PublicSteamClient();
+      const fresh = a.fresh === true;
+      const ownedRes = await app.cache.getOrFetch(
+        `owned_games:${userId}:${session.steamId}`,
+        10 * 60_000,
+        () => fetchOwnedGames(cookie, session.steamId),
+        { fresh },
+      );
+      const wishlistRes = await app.cache.getOrFetch(
+        `wishlist:${userId}:${session.steamId}`,
+        10 * 60_000,
+        () => fetchWishlist(cookie, session.steamId),
+        { fresh },
+      );
+      const cat = a.category === "top_sellers" ? "top_sellers" : "specials";
+      const search = typeof a.search === "string" ? a.search.trim() : "";
+      const result = await findDealsForMe(
+        {
+          minDiscount:
+            typeof a.minDiscount === "number" ? a.minDiscount : undefined,
+          maxPriceCents:
+            typeof a.maxPriceCents === "number" ? a.maxPriceCents : undefined,
+          simplifiedChineseOnly: a.simplifiedChineseOnly !== false,
+          fullControllerOnly: a.fullControllerOnly !== false,
+          limit: typeof a.limit === "number" ? a.limit : undefined,
+        },
+        {
+          getOwned: async () => ownedRes.value,
+          getWishlist: async () => wishlistRes.value,
+          getCandidates: async () =>
+            search
+              ? (
+                  await app.cache.getOrFetch(
+                    `store_search:${search.toLowerCase()}`,
+                    10 * 60_000,
+                    () => pub.searchGames(search, { cc: "CN", limit: 15 }),
+                    { fresh },
+                  )
+                ).value.map((g) => ({
+                  appId: g.id,
+                  name: g.name,
+                  onWishlist: wishlistRes.value.some((w) => w.appId === g.id),
+                }))
+              : (
+                  await app.cache.getOrFetch(
+                    `featured:${cat}`,
+                    10 * 60_000,
+                    () => pub.getFeatured({ cc: "CN", category: cat }),
+                    { fresh },
+                  )
+                ).value.map((g) => ({
+                  appId: g.id,
+                  name: g.name,
+                  onWishlist: wishlistRes.value.some((w) => w.appId === g.id),
+                })),
+          getDetails: (appId) =>
+            app.cache
+              .getOrFetch(
+                `game_details:${appId}`,
+                10 * 60_000,
+                () => pub.getGameDetails(appId, { cc: "CN" }),
+                { fresh },
+              )
+              .then((r) => r.value),
+        },
+      );
+      return text({
+        ...result,
+        source: search ? "store_search" : `featured_${cat}`,
+      });
+    },
+  );
+
+  server.registerTool(
+    "steam_portfolio",
+    {
+      title: "Steam portfolio and reprice suggestions",
+      description:
+        "Read-only summary of inventory, active listings, recent sales and listing prices relative to current best ask, with suggested repricing.",
+      inputSchema: { fresh: z.boolean().optional() },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const session = await requireSession();
+      const inv = await inventory({});
+      const listingRows: Array<{
+        listingId: string;
+        marketKey: string;
+        name: string;
+        buyerPaysCents: number;
+        sellerReceivesCents: number;
+        quantity?: number;
+      }> = [];
+      for (let page = 1; page <= 10; page++) {
+        const res = await session.client.getMyListings(page);
+        for (const r of res.rows) {
+          if (typeof r.buyerPaysCents === "number" && r.marketKey) {
+            listingRows.push({
+              listingId: r.listingId,
+              marketKey: r.marketKey,
+              name: r.name,
+              buyerPaysCents: r.buyerPaysCents,
+              sellerReceivesCents: r.sellerReceivesCents ?? 0,
+              quantity: r.quantity,
+            });
+          }
+        }
+        if (!res.hasNext) break;
+      }
+      const history = (await session.market.call("history", {
+        page: 1,
+      })) as {
+        rows?: Array<{
+          marketKey?: string;
+          name?: string;
+          event: string;
+          amountCents?: number;
+          date?: string;
+        }>;
+      };
+      const keys = [...new Set(listingRows.map((r) => r.marketKey))].slice(
+        0,
+        10,
+      );
+      const quotes: Record<
+        string,
+        { lowestAskCents?: number; highestBidCents?: number }
+      > = {};
+      await Promise.all(
+        keys.map(async (key) => {
+          const name = key.slice(key.indexOf("/") + 1);
+          try {
+            const q = await app.market.query({
+              appId: 730,
+              marketHashName: name,
+              currency: 23,
+              session,
+              fresh: a.fresh === true,
+            });
+            const asks = q.book?.asks as Array<[number, number]> | undefined;
+            const bids = q.book?.bids as Array<[number, number]> | undefined;
+            quotes[key] = {
+              lowestAskCents: asks?.[0]?.[0],
+              highestBidCents: bids?.[0]?.[0],
+            };
+          } catch {
+            // Missing quote leaves the position unknown for that listing.
+          }
+        }),
+      );
+      return text({
+        ...buildPortfolio({
+          inventory: inv as unknown as PortfolioInventoryItem[],
+          listings: listingRows,
+          sales: history.rows ?? [],
+          quotes,
+        }),
+      });
+    },
+  );
+
+  server.registerTool(
+    "steam_cart",
+    {
+      title: "Steam shopping cart",
+      description:
+        "Read the signed-in account's Steam shopping cart with CNY subtotal and checkout URL.",
+      inputSchema: {},
+      annotations: readAnnotations,
+    },
+    async () => {
+      await requireSession();
+      const cookie = app.sessions.internalStoreCookie(userId);
+      return text(await fetchCart(cookie));
+    },
+  );
+
+  server.registerTool(
+    "steam_prepare_purchase",
+    {
+      title: "Prepare Steam game purchase",
+      description:
+        "Read-only purchase preview with exact CNY price check, wallet balance, ownership check and a 5-minute plan id. Does not add to cart or charge anything.",
+      inputSchema: {
+        appId: z.number().int().min(1),
+        expectedCents: z.number().int().min(1),
+      },
+      annotations: readAnnotations,
+    },
+    async (raw) => {
+      const a = raw as Args;
+      const session = await requireSession();
+      const cookie = app.sessions.internalCookie(userId);
+      const storeCookie = app.sessions.internalStoreCookie(userId);
+      const appId = integer(a.appId, "appId");
+      const expectedCents = integer(a.expectedCents, "expectedCents");
+      const pub = new PublicSteamClient();
+      const details = await pub.getGameDetails(appId, { cc: "CN" });
+      if (details.finalCents !== expectedCents) {
+        throw new Error(
+          `Price changed for app ${appId}: expected ${expectedCents}, now ${details.finalCents}`,
+        );
+      }
+      const [packageId, owned, wallet] = await Promise.all([
+        fetchAppPackageId(appId, storeCookie),
+        app.cache.getOrFetch(
+          `owned_games:${userId}:${session.steamId}`,
+          10 * 60_000,
+          () => fetchOwnedGames(cookie, session.steamId),
+        ),
+        app.cache.getOrFetch(`wallet_balance:${userId}`, 60_000, () =>
+          fetchWalletBalance(cookie),
+        ),
+      ]);
+      const alreadyOwned = owned.value.some((g) => g.appId === appId);
+      const planId = crypto.randomUUID();
+      savePurchasePlan(planId, {
+        app_id: appId,
+        package_id: packageId ?? 0,
+        name: details.name,
+        expected_cents: expectedCents,
+        expires_at: Date.now() + 5 * 60_000,
+      });
+      return text({
+        planId,
+        appId,
+        packageId: packageId ?? null,
+        name: details.name,
+        finalCents: details.finalCents,
+        priceFormatted: details.priceFormatted,
+        discountPercent: details.discountPercent ?? 0,
+        simplifiedChinese: details.simplifiedChinese,
+        controllerSupport: details.controllerSupport,
+        alreadyOwned,
+        walletBalanceCents: wallet.value.balanceCents,
+        walletEnough: wallet.value.balanceCents >= expectedCents,
+        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+        checkoutUrl: STEAM_CHECKOUT_URL,
+        status: "preview_only",
+      });
+    },
+  );
+
+  server.registerTool(
+    "steam_execute_purchase",
+    {
+      title: "Add prepared game to Steam cart",
+      description:
+        "Two-phase purchase step: re-checks price and adds the prepared package to the Steam cart. Final payment must be completed in the browser at checkoutUrl; requires trade scope and confirm=true.",
+      inputSchema: {
+        planId: z.string().min(1).max(200),
+        confirm: z.literal(true),
+      },
+      annotations: writeAnnotations,
+    },
+    async (raw) => {
+      assertTrade();
+      const a = raw as Args;
+      const planId = String(a.planId);
+      const plan = loadPurchasePlan(planId);
+      if (!plan) throw new Error("Unknown or expired purchase plan");
+      if (plan.expires_at <= Date.now()) {
+        deletePurchasePlan(planId);
+        throw new Error("Purchase plan expired");
+      }
+      if (!plan.package_id) throw new Error("Steam package id unavailable");
+      await requireSession();
+      const cookie = app.sessions.internalStoreCookie(userId);
+      const sessionId = sessionIdFromCookie(cookie);
+      if (!sessionId) throw new Error("Missing store session id");
+      const details = await new PublicSteamClient().getGameDetails(
+        plan.app_id,
+        { cc: "CN" },
+      );
+      if (details.finalCents !== plan.expected_cents) {
+        throw new Error(
+          `Price changed since preview: expected ${plan.expected_cents}, now ${details.finalCents}`,
+        );
+      }
+      const result = await addPackageToCart(cookie, sessionId, plan.package_id);
+      if (!result.success)
+        throw new Error("Steam rejected adding the package to cart");
+      deletePurchasePlan(planId);
+      return text({
+        added: true,
+        appId: plan.app_id,
+        packageId: plan.package_id,
+        name: plan.name,
+        expectedCents: plan.expected_cents,
+        priceFormatted: details.priceFormatted,
+        itemCount: result.itemCount,
+        checkoutUrl: STEAM_CHECKOUT_URL,
+        note: "Added to cart only; complete final payment in the browser.",
+      });
+    },
   );
 
   const marketQuery = async (a: Args, analysis = false) => {

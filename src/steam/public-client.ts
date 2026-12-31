@@ -19,7 +19,11 @@ export interface GameDetails {
   developers: string[];
   publishers: string[];
   releaseDate?: string;
+  type?: string;
   shortDescription?: string;
+  simplifiedChinese: boolean;
+  controllerSupport: "full" | "partial" | "none";
+  minimumRequirements?: string;
   storeUrl: string;
 }
 
@@ -30,6 +34,13 @@ export interface FeaturedItem {
   currency?: string;
   finalCents?: number;
   priceFormatted?: string;
+}
+
+function stripHtml(value: string): string {
+  return value
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function formatCents(
@@ -111,11 +122,15 @@ export class PublicSteamClient {
           success?: boolean;
           data?: {
             name?: string;
+            type?: string;
             is_free?: boolean;
             short_description?: string;
             developers?: string[];
             publishers?: string[];
             release_date?: { date?: string };
+            supported_languages?: string;
+            controller_support?: string;
+            pc_requirements?: { minimum?: string };
             price_overview?: {
               currency?: string;
               initial?: number;
@@ -135,6 +150,8 @@ export class PublicSteamClient {
     }
     const d = entry.data;
     const po = d.price_overview;
+    const languages = d.supported_languages ?? "";
+    const minimum = stripHtml(d.pc_requirements?.minimum ?? "").slice(0, 600);
     return {
       appId,
       name: d.name ?? String(appId),
@@ -147,7 +164,16 @@ export class PublicSteamClient {
       developers: d.developers ?? [],
       publishers: d.publishers ?? [],
       releaseDate: d.release_date?.date,
+      type: d.type,
       shortDescription: d.short_description,
+      simplifiedChinese:
+        languages.includes("简体中文") ||
+        languages.includes("Simplified Chinese"),
+      controllerSupport:
+        d.controller_support === "full" || d.controller_support === "partial"
+          ? d.controller_support
+          : "none",
+      minimumRequirements: minimum || undefined,
       storeUrl: `https://store.steampowered.com/app/${appId}/`,
     };
   }

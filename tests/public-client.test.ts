@@ -22,6 +22,13 @@ test("PublicSteamClient parses game details, featured specials, and player count
                 discount_percent: 40,
                 final_formatted: "¥ 28.80",
               },
+              supported_languages:
+                "简体中文<br>English<br>* 语言支持可能有所不同",
+              controller_support: "full",
+              pc_requirements: {
+                minimum:
+                  "<ul><li>需要 64 位处理器</li><li>内存: 2 GB RAM</li></ul>",
+              },
             },
           },
         }),
@@ -66,6 +73,9 @@ test("PublicSteamClient parses game details, featured specials, and player count
     finalCents: 2880,
     priceFormatted: "¥ 28.80",
     developers: ["ConcernedApe"],
+    simplifiedChinese: true,
+    controllerSupport: "full",
+    minimumRequirements: "需要 64 位处理器 内存: 2 GB RAM",
   });
 
   const featured = await client.getFeatured({ category: "specials" });

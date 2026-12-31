@@ -26,6 +26,11 @@ Keep the same database path across calls. Local key precedence is STEAM_CONNECTO
 
 ### Read-only (add `--table` for human-readable output)
 - `steam-market inventory [--search "..."] [--market-hash-name "..."] [--asset-id <id>] [--table]`
+- `steam-market games [--search "..."] [--table]` — owned game library with playtime (not the tradeable CS2 inventory)
+- `steam-market wishlist [--search "..."] [--table]` — games on the account's wishlist
+- `steam-market deals [--search "..."] [--min-discount 30] [--max-price-cents 4000] [--table]` — discounted games not already owned, filtered by Simplified Chinese (default on) and full controller support (default on)
+- `steam-market portfolio [--table]` — read-only inventory/listings/sales summary plus suggestions for listings priced above the best ask (never submits a price update)
+- `steam-market cart [--table]` — shopping cart items, CNY subtotal and checkout URL
 - `steam-market price "<marketHashName>"`
 - `steam-market book "<marketHashName>" [--item-name-id <id>]`
 - `steam-market history "<marketHashName>" [--summary]` — prefer summary for complete-hour statistics.
@@ -43,7 +48,10 @@ Keep the same database path across calls. Local key precedence is STEAM_CONNECTO
    - `steam-market execute <planId>`
 3. Reconcile after Steam Mobile confirmation (`awaiting_guard`) or timeout (`unknown`):
    - **Immediately launch** `steam-market reconcile <planId> --wait` (polls every 4s up to 180s until `verified`) — do NOT ask the user to come back and say "confirmed" when you can poll automatically.
-4. Inspect / discard:
+4. Game purchase (two-phase, requires `trade` scope; final payment is in the browser):
+   - `steam-market prepare-purchase --app-id <appId> --expected-cents <cents> [--table]` — read-only CNY price check, wallet/ownership preview and 5-minute plan id
+   - `steam-market execute-purchase <planId> --confirm [--table]` — re-checks price, adds package to cart, returns `checkoutUrl`; never completes payment itself
+5. Inspect / discard:
    - `steam-market pending [--table]`
    - `steam-market plan [planId] [--table]`
    - `steam-market dismiss <planId>`

@@ -29,7 +29,10 @@ export function communityIdentity(
   };
 }
 
-/** Extract the optional store.steampowered.com cookie pair for account/history reads. */
+/**
+ * Extract the optional store.steampowered.com cookies for account/history reads.
+ * Steam_Language is required to avoid a 302 self-redirect loop on store pages.
+ */
 export function storeIdentity(
   steamId: string,
   cookies: string[],
@@ -39,7 +42,7 @@ export function storeIdentity(
     if (!/;\s*Domain=\.?store\.steampowered\.com\s*(?:;|$)/i.test(raw))
       continue;
     const [, key, value] =
-      /^(steamLoginSecure|sessionid)=([^;\s]+)/.exec(raw) ?? [];
+      /^(steamLoginSecure|sessionid|Steam_Language)=([^;\s]+)/.exec(raw) ?? [];
     if (key && value) values.set(key, value);
   }
   const login = values.get("steamLoginSecure");
@@ -51,5 +54,5 @@ export function storeIdentity(
   ) {
     return undefined;
   }
-  return `steamLoginSecure=${login}; sessionid=${sid}`;
+  return `steamLoginSecure=${login}; sessionid=${sid}; Steam_Language=${values.get("Steam_Language") ?? "schinese"}`;
 }

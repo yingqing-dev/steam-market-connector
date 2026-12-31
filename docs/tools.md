@@ -38,6 +38,10 @@ The CLI uses in-process MCP by default. Use `--url` for a running HTTP service. 
 | Tool | Inputs |
 | --- | --- |
 | `steam_inventory` | `steamId`, `appId`, `contextId`, `assetId`, `marketHashName`, `search` |
+| `steam_owned_games` | `search`, `fresh` |
+| `steam_wishlist` | `search`, `fresh` |
+| `steam_deals_for_me` | `search`, `category`, `minDiscount`, `maxPriceCents`, `simplifiedChineseOnly`, `fullControllerOnly`, `limit`, `fresh` |
+| `steam_portfolio` | `fresh` |
 | `steam_item_price` | same filter fields + `currency` |
 | `steam_order_book` | same filter fields + `itemNameId`, `currency` |
 | `steam_price_history` | filter fields + `fresh`, `summary` |
@@ -91,6 +95,16 @@ Plan statuses:
 - `expired` / `dismissed`: not executable.
 
 `verified` is not a sale status. Use `steam_my_listings` for current active listings and `steam_trade_history` for completed sales.
+
+## Cart and purchase tools
+
+| Tool | Inputs | Requires `trade` |
+| --- | --- | --- |
+| `steam_cart` | none | no |
+| `steam_prepare_purchase` | `appId`, `expectedCents` | no |
+| `steam_execute_purchase` | `planId`, `confirm: true` | yes |
+
+`steam_prepare_purchase` is read-only: it checks the live CNY price against `expectedCents`, reads wallet balance and owned games, and returns a 5-minute plan id. `steam_execute_purchase` re-checks the price and only adds the package to the Steam cart; final payment must be completed in the browser at `checkoutUrl` because `checkout.steampowered.com` requires checkout-domain cookies.
 
 ## Examples
 

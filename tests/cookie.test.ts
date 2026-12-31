@@ -81,7 +81,15 @@ test("storeIdentity extracts only matching store.steampowered.com cookies", () =
     `sessionid=store-sid; Domain=.store.steampowered.com; Path=/`,
   ];
   expect(storeIdentity(id, cookies)).toBe(
-    `steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid`,
+    `steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid; Steam_Language=schinese`,
+  );
+  expect(
+    storeIdentity(id, [
+      ...cookies,
+      `Steam_Language=english; Domain=.store.steampowered.com; Path=/`,
+    ]),
+  ).toBe(
+    `steamLoginSecure=${id}%7C%7Cstore; sessionid=store-sid; Steam_Language=english`,
   );
   expect(storeIdentity("76561199000000000", cookies)).toBeUndefined();
 });

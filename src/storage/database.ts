@@ -50,6 +50,16 @@ export function initSchema(db: Database) {
       updated_at TEXT NOT NULL
     )`);
   db.run(`
+    CREATE TABLE IF NOT EXISTS purchase_plans(
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      app_id INTEGER NOT NULL,
+      package_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      expected_cents INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`);
+  db.run(`
     CREATE TABLE IF NOT EXISTS encrypted_sessions(
       user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       ciphertext TEXT NOT NULL,
