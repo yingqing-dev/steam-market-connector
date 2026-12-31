@@ -2,9 +2,11 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  InMemoryTransport,
+} from "@modelcontextprotocol/client";
 import QRCode from "qrcode";
 import { Database } from "bun:sqlite";
 import { UserStore } from "./auth/users";
@@ -514,6 +516,18 @@ function displayWidth(text: string): number {
 
 function padDisplay(text: string, width: number): string {
   return text + " ".repeat(Math.max(0, width - displayWidth(text)));
+}
+
+type ContentTextItem = { type?: string; text?: string };
+
+/** Extract the first text item from an MCP tool result content array. */
+function textContentOf(
+  result: { content?: unknown } | undefined,
+): ContentTextItem | undefined {
+  const items = (
+    Array.isArray(result?.content) ? result.content : []
+  ) as ContentTextItem[];
+  return items.find((c) => c.type === "text");
 }
 
 function renderGrid(headers: string[], rows: string[][]): string {
@@ -1086,10 +1100,7 @@ export async function runDoctor(
           name: "steam_session_status",
           arguments: {},
         });
-        const content = Array.isArray(res.content) ? res.content : [];
-        const textItem = content.find(
-          (c: { type?: string; text?: string }) => c.type === "text",
-        );
+        const textItem = textContentOf(res);
         if (res.isError) {
           checks.push({
             name: "session",
@@ -1482,10 +1493,7 @@ export async function runCli(
           name: "steam_login_status",
           arguments: {},
         });
-        const content = Array.isArray(res.content) ? res.content : [];
-        const textItem = content.find(
-          (c: { type?: string; text?: string }) => c.type === "text",
-        );
+        const textItem = textContentOf(res);
         const data = JSON.parse(textItem?.text ?? "{}") as {
           login?: { status?: string; qrUrl?: string; error?: string };
         };
@@ -1537,10 +1545,7 @@ export async function runCli(
         name: "steam_inventory",
         arguments: { marketHashName },
       });
-      const invContent = Array.isArray(invRes.content) ? invRes.content : [];
-      const invText = invContent.find(
-        (c: { type?: string; text?: string }) => c.type === "text",
-      );
+      const invText = textContentOf(invRes);
       if (invRes.isError) {
         err(invText?.text ?? "Failed to read inventory");
         return 1;
@@ -1566,10 +1571,7 @@ export async function runCli(
           name: "steam_prepare_listing",
           arguments: { assetId, buyerPaysCents },
         });
-        const prepContent = Array.isArray(prep.content) ? prep.content : [];
-        const prepText = prepContent.find(
-          (c: { type?: string; text?: string }) => c.type === "text",
-        );
+        const prepText = textContentOf(prep);
         if (prep.isError) {
           results.push({
             assetId,
@@ -1584,10 +1586,7 @@ export async function runCli(
           name: "steam_execute_plan",
           arguments: { planId: plan.id },
         });
-        const execContent = Array.isArray(exec.content) ? exec.content : [];
-        const execText = execContent.find(
-          (c: { type?: string; text?: string }) => c.type === "text",
-        );
+        const execText = textContentOf(exec);
         const execData = JSON.parse(execText?.text ?? "{}") as {
           status?: string;
           items?: Array<{ listingId?: string; message?: string }>;
@@ -1631,10 +1630,7 @@ export async function runCli(
             name: "steam_reconcile",
             arguments: { planId },
           });
-          const content = Array.isArray(res.content) ? res.content : [];
-          const textItem = content.find(
-            (c: { type?: string; text?: string }) => c.type === "text",
-          );
+          const textItem = textContentOf(res);
           if (res.isError) {
             finalResults.set(planId, {
               id: planId,
@@ -1683,10 +1679,7 @@ export async function runCli(
       name: parsed.toolName!,
       arguments: parsed.args,
     });
-    const content = Array.isArray(result.content) ? result.content : [];
-    const textItem = content.find(
-      (c: { type?: string; text?: string }) => c.type === "text",
-    );
+    const textItem = textContentOf(result);
     if (result.isError) {
       err(textItem?.text ?? JSON.stringify(result, null, 2));
       return 1;
@@ -1694,7 +1687,14 @@ export async function runCli(
 
     const savedQr =
       parsed.qrOut && parsed.toolName === "steam_login_start"
-        ? saveQrImage(content, parsed.qrOut)
+        ? saveQrImage(
+            (Array.isArray(result.content) ? result.content : []) as Array<{
+              type?: string;
+              data?: string;
+              mimeType?: string;
+            }>,
+            parsed.qrOut,
+          )
         : undefined;
 
     if (textItem?.text) {
@@ -1724,10 +1724,7 @@ export async function runCli(
               name: "steam_login_status",
               arguments: {},
             });
-            const c = Array.isArray(res.content) ? res.content : [];
-            const ti = c.find(
-              (x: { type?: string; text?: string }) => x.type === "text",
-            );
+            const ti = textContentOf(res);
             const st = JSON.parse(ti?.text ?? "{}") as {
               login?: { status?: string };
             };

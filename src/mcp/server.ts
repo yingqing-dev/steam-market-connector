@@ -1,5 +1,5 @@
 import { summarize } from "../domain/market-analysis";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { App } from "../app";
 import type { Auth } from "../auth/users";
@@ -42,11 +42,11 @@ const item = {
     .optional()
     .describe("Exact Steam market hash name"),
 };
-const filter = {
+const filter = z.object({
   ...account,
   ...item,
   search: z.string().min(1).max(512).optional(),
-};
+});
 const game = {
   appId: assertOptionalNumber("appId", "Default 730 (CS2)"),
   contextId: decimal.optional().describe('Default "2"'),
@@ -61,8 +61,8 @@ const price = {
     .min(1)
     .describe("Exact buyer total per unit in CNY fen"),
 };
-const plan = { planId: z.string().min(1).max(200) };
-const target = { ...game, listingId: decimal };
+const plan = z.object({ planId: z.string().min(1).max(200) });
+const target = z.object({ ...game, listingId: decimal });
 
 function text(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
@@ -160,7 +160,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam session status",
       description:
         "Show the authenticated user, the linked Steam account, whether a verified Steam session is attached, and QR-login state.",
-      inputSchema: {},
+      inputSchema: z.object({}),
     },
     async () => {
       await app.sessions.ensure(userId);
@@ -181,7 +181,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Start Steam QR login",
       description:
         "Start a new Steam Mobile QR login for this user. Display the returned QR image to the user, then poll steam_login_status. Starting again cancels the previous attempt.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: sessionAnnotations,
     },
     async () => {
@@ -213,7 +213,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     {
       title: "Steam QR login status",
       description: "Read the current QR-login state for this user.",
-      inputSchema: {},
+      inputSchema: z.object({}),
     },
     async () =>
       text({
@@ -228,7 +228,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Cancel QR login",
       description:
         "Cancel a pending QR login attempt without affecting an already attached session.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: sessionAnnotations,
     },
     async () => {
@@ -243,7 +243,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Attach Steam community session",
       description:
         "Attach a Steam Community session from a local browser context. Pass only Steam Community cookies containing steamLoginSecure (sessionid is optional; Steam can issue one). Credentials are never returned or logged.",
-      inputSchema: { cookie: z.string().min(1).max(32768) },
+      inputSchema: z.object({ cookie: z.string().min(1).max(32768) }),
       annotations: sessionAnnotations,
     },
     async (raw) => {
@@ -269,7 +269,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Log out Steam session",
       description:
         "Detach the current Steam session for this user and expire unexecuted plans.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: sessionAnnotations,
     },
     async () => {
@@ -297,10 +297,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam owned games",
       description:
         "List games owned by the signed-in Steam account with playtime, cached 10m unless fresh=true.",
-      inputSchema: {
+      inputSchema: z.object({
         search: z.string().min(1).max(512).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -334,10 +334,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam wishlist",
       description:
         "List games on the signed-in account's wishlist, cached 10m unless fresh=true.",
-      inputSchema: {
+      inputSchema: z.object({
         search: z.string().min(1).max(512).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -371,7 +371,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Personalized Steam deals",
       description:
         "Find discounted games not already owned, optionally filtered by Simplified Chinese, full controller support and price.",
-      inputSchema: {
+      inputSchema: z.object({
         search: z.string().min(1).max(512).optional(),
         category: z.enum(["specials", "top_sellers"]).optional(),
         minDiscount: z.number().int().min(1).max(100).optional(),
@@ -380,7 +380,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
         fullControllerOnly: z.boolean().optional(),
         limit: z.number().int().min(1).max(20).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -466,7 +466,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam portfolio and reprice suggestions",
       description:
         "Read-only summary of inventory, active listings, recent sales and listing prices relative to current best ask, with suggested repricing.",
-      inputSchema: { fresh: z.boolean().optional() },
+      inputSchema: z.object({ fresh: z.boolean().optional() }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -555,7 +555,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam shopping cart",
       description:
         "Read the signed-in account's Steam shopping cart with CNY subtotal and checkout URL.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: readAnnotations,
     },
     async () => {
@@ -571,10 +571,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Prepare Steam game purchase",
       description:
         "Read-only purchase preview with exact CNY price check, wallet balance, ownership check and a 5-minute plan id. Does not add to cart or charge anything.",
-      inputSchema: {
+      inputSchema: z.object({
         appId: z.number().int().min(1),
         expectedCents: z.number().int().min(1),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -637,10 +637,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Add prepared game to Steam cart",
       description:
         "Two-phase purchase step: re-checks price and adds the prepared package to the Steam cart. Final payment must be completed in the browser at checkoutUrl; requires trade scope and confirm=true.",
-      inputSchema: {
+      inputSchema: z.object({
         planId: z.string().min(1).max(200),
         confirm: z.literal(true),
-      },
+      }),
       annotations: writeAnnotations,
     },
     async (raw) => {
@@ -705,11 +705,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       }),
     );
   };
-  const marketFilter = {
-    ...filter,
+  const marketFilter = filter.extend({
     currency: z.number().int().positive().optional(),
     fresh: z.boolean().optional(),
-  };
+  });
   server.registerTool(
     "steam_item_price",
     {
@@ -727,11 +726,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam market analysis",
       description:
         "Read volume windows, price trends, book depth and optional personal listing positions. No trades.",
-      inputSchema: {
-        ...marketFilter,
+      inputSchema: marketFilter.extend({
         mine: z.boolean().optional(),
         targetPriceCents: z.number().int().positive().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => marketQuery(raw, true),
@@ -743,12 +741,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam order book",
       description:
         "Read bid/ask levels by exact market name or asset id, or by numeric Steam itemNameId (cached 60s in SQLite unless fresh=true).",
-      inputSchema: {
-        ...filter,
+      inputSchema: filter.extend({
         itemNameId: decimal.optional(),
         currency: z.number().int().min(1).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -784,11 +781,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam price history",
       description:
         "Read Steam's median sale price series and volume for a market item (cached 30m in SQLite unless fresh=true).",
-      inputSchema: {
-        ...filter,
+      inputSchema: filter.extend({
         summary: z.boolean().optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -819,12 +815,12 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Search Steam game prices",
       description:
         "Search Steam Store game prices via the official public JSON API (no Steam login required), cached 10m in SQLite unless fresh=true.",
-      inputSchema: {
+      inputSchema: z.object({
         search: z.string().min(1).max(200),
         cc: z.string().min(2).max(4).optional(),
         limit: z.number().int().min(1).max(25).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -855,11 +851,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam game details",
       description:
         "Read Steam Store game details, discount percent, developer, and price via the official public appdetails JSON API (no login required, cached 10m).",
-      inputSchema: {
+      inputSchema: z.object({
         appId: z.number().int().min(1),
         cc: z.string().min(2).max(4).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -885,11 +881,11 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam featured specials and top sellers",
       description:
         "Read Steam Store featured specials or top sellers via the official public featuredcategories JSON API (no login required, cached 10m).",
-      inputSchema: {
+      inputSchema: z.object({
         category: z.enum(["specials", "top_sellers"]).optional(),
         cc: z.string().min(2).max(4).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -921,10 +917,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam live player count",
       description:
         "Read live concurrent player count for a Steam app via the official public Web API (no login required, cached 60s).",
-      inputSchema: {
+      inputSchema: z.object({
         appId: z.number().int().min(1),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -946,10 +942,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam wallet purchase history",
       description:
         "Read the signed-in account's Steam wallet purchase ledger (market proceeds + game purchases), cached 5m in SQLite unless fresh=true.",
-      inputSchema: {
+      inputSchema: z.object({
         limit: z.number().int().min(1).max(100).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -978,7 +974,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam wallet balance",
       description:
         "Read the signed-in account's Steam wallet balance (cached 60s in SQLite unless fresh=true). Parses Steam's authenticated market page.",
-      inputSchema: { fresh: z.boolean().optional() },
+      inputSchema: z.object({ fresh: z.boolean().optional() }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1001,10 +997,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam trade offer history",
       description:
         "Read the signed-in account's peer-to-peer trade offer history (distinct from market buy/sell history), cached 5m in SQLite unless fresh=true.",
-      inputSchema: {
+      inputSchema: z.object({
         search: z.string().min(1).max(200).optional(),
         fresh: z.boolean().optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1033,14 +1029,13 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam personal market history",
       description:
         "Read the signed-in account's Steam market history. Filters apply to the requested page; raw text is retained for unrecognized events.",
-      inputSchema: {
-        ...filter,
+      inputSchema: filter.extend({
         page: z.number().int().min(1).max(10000).optional(),
         marketKey: z.string().min(1).max(512).optional(),
         event: z
           .enum(["sold", "bought", "listed", "cancelled", "unknown"])
           .optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1095,7 +1090,9 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "My Steam market listings",
       description:
         "Read the signed-in account's active listings, separate from completed sales.",
-      inputSchema: { page: z.number().int().min(1).max(10000).optional() },
+      inputSchema: z.object({
+        page: z.number().int().min(1).max(10000).optional(),
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1110,13 +1107,13 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Steam fee estimate",
       description:
         "Estimate seller proceeds for a buyer total. This is a local estimate; live order preview is always used before execution.",
-      inputSchema: {
+      inputSchema: z.object({
         ...price,
         steamRate: z.number().min(0).max(1).optional(),
         publisherRate: z.number().min(0).max(1).optional(),
         minimum: z.number().int().min(1).optional(),
         increment: z.number().int().min(1).optional(),
-      },
+      }),
     },
     async (raw) => {
       const a = raw as Args;
@@ -1140,11 +1137,10 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Read-only sell plan",
       description:
         "Group marketable inventory assets by market name and attach current price data. Never prepares or submits a listing.",
-      inputSchema: {
-        ...filter,
+      inputSchema: filter.extend({
         limit: z.number().int().min(1).max(100).optional(),
         currency: z.number().int().min(1).optional(),
-      },
+      }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1191,13 +1187,13 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Prepare listing",
       description:
         "Prepare a listing plan with live Steam pricing and fees. Select one assetId, assetIds, or exact marketHashName plus quantity. Does not execute until steam_execute_plan.",
-      inputSchema: {
+      inputSchema: z.object({
         ...account,
         ...item,
         assetIds: z.array(decimal).min(1).max(20).optional(),
         quantity: z.number().int().min(1).max(20).optional(),
         ...price,
-      },
+      }),
       annotations: sessionAnnotations,
     },
     async (raw) => {
@@ -1213,7 +1209,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Prepare price update",
       description:
         "Prepare a listing price-update plan. No write happens until steam_execute_plan.",
-      inputSchema: { ...target, ...price },
+      inputSchema: target.extend(price),
       annotations: sessionAnnotations,
     },
     async (raw) => {
@@ -1222,7 +1218,6 @@ export function buildServer(app: App, auth: Auth): McpServer {
       return text(await app.trades(userId).prepare(raw as Args, "update"));
     },
   );
-
   server.registerTool(
     "steam_prepare_cancel",
     {
@@ -1238,7 +1233,6 @@ export function buildServer(app: App, auth: Auth): McpServer {
       return text(await app.trades(userId).prepare(raw as Args, "cancel"));
     },
   );
-
   server.registerTool(
     "steam_execute_plan",
     {
@@ -1255,7 +1249,6 @@ export function buildServer(app: App, auth: Auth): McpServer {
       return text(await app.trades(userId).execute(label(a.planId, "planId")));
     },
   );
-
   server.registerTool(
     "steam_dismiss_plan",
     {
@@ -1277,7 +1270,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
     {
       title: "Pending plans",
       description: "List unexecuted plans for this user.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: readAnnotations,
     },
     async () => text(app.planStore(userId).list(true)),
@@ -1289,7 +1282,7 @@ export function buildServer(app: App, auth: Auth): McpServer {
       title: "Plan status",
       description:
         "Read one plan by id, or the most recent plans when planId is omitted.",
-      inputSchema: { planId: z.string().min(1).max(200).optional() },
+      inputSchema: z.object({ planId: z.string().min(1).max(200).optional() }),
       annotations: readAnnotations,
     },
     async (raw) => {
@@ -1300,7 +1293,6 @@ export function buildServer(app: App, auth: Auth): McpServer {
       );
     },
   );
-
   server.registerTool(
     "steam_reconcile",
     {
